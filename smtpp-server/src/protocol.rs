@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u8 = 1;
+/// External WebSocket Protocol version (EWSP/1.0)
+pub const EWSP_PROTOCOL_VERSION: u8 = 1;
+/// Internal Mail-Bus Protocol version (IMBP/2.0 — Binary MIME Attachment Container)
+pub const IMBP_PROTOCOL_VERSION: u8 = 2;
 
 // ============================================================================
 // Shared Lifecycle Status
@@ -18,11 +21,21 @@ pub enum DeliveryStatus {
 }
 
 // ============================================================================
-// Internal Mail-Bus Protocol (IMBP/1.0)
+// Internal Mail-Bus Protocol (IMBP/2.0 — Binary Attachment + Manifest)
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// In-memory representation of a coalesced binary attachment bundle (`SM2\0`).
+/// Before ChaCha20-Poly1305 encryption, wire plaintext is:
+/// `[u32 BE manifest_json_len][BundleManifest UTF-8 JSON][raw_payload_blob]`
+/// eliminating double-Base64 bloat for large image/file transfers.
+#[derive(Debug, Clone)]
 pub struct MailBundle {
+    pub manifest: BundleManifest,
+    pub raw_payload_blob: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleManifest {
     pub v: u8,
     pub bundle_id: String,
     pub src_node: String,
@@ -32,7 +45,7 @@ pub struct MailBundle {
     #[serde(default)]
     pub acks: Vec<BundleAck>,
     #[serde(default)]
-    pub frames: Vec<InternalFrame>,
+    pub frames: Vec<ManifestFrame>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,20 +55,23 @@ pub struct BundleAck {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum InternalFrame {
-    Data(DataFrame),
+pub enum ManifestFrame {
+    Data(DataFrameMeta),
     Receipt(ReceiptFrame),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DataFrame {
+pub struct DataFrameMeta {
     pub msg_id: String,
     pub src_codename: String,
     pub dst_codename: String,
     pub frag_idx: u32,
     pub frag_total: u32,
     pub content_type: String,
-    pub payload_b64: String,
+    /// Byte offset inside `MailBundle.raw_payload_blob`
+    pub payload_offset: usize,
+    /// Raw unencoded byte length inside `MailBundle.raw_payload_blob`
+    pub payload_len: usize,
     pub sent_at_ms: u64,
 }
 
@@ -69,6 +85,22 @@ pub struct ReceiptFrame {
     pub ts_ms: u64,
 }
 
+/// Outbox queue item prior to coalescing into a `MailBundle`.
+#[derive(Debug, Clone)]
+pub enum QueuedInternalFrame {
+    Data {
+        msg_id: String,
+        src_codename: String,
+        dst_codename: String,
+        frag_idx: u32,
+        frag_total: u32,
+        content_type: String,
+        payload: Vec<u8>,
+        sent_at_ms: u64,
+    },
+    Receipt(ReceiptFrame),
+}
+
 // ============================================================================
 // External WebSocket Protocol (EWSP/1.0)
 // ============================================================================
@@ -77,11 +109,15 @@ fn default_content_type() -> String {
     "text/plain".to_string()
 }
 
+fn default_ewsp_version() -> u8 {
+    EWSP_PROTOCOL_VERSION
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ClientWsFrame {
     Auth {
-        #[serde(default = "default_proto_version")]
+        #[serde(default = "default_ewsp_version")]
         version: u8,
         #[serde(default)]
         codename: Option<String>,
@@ -103,10 +139,6 @@ pub enum ClientWsFrame {
         #[serde(default)]
         ts_ms: Option<u64>,
     },
-}
-
-fn default_proto_version() -> u8 {
-    PROTOCOL_VERSION
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

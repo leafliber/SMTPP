@@ -1,4 +1,4 @@
-use crate::protocol::MailBundle;
+use crate::protocol::{BundleManifest, MailBundle, ManifestFrame};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use chacha20poly1305::{
@@ -12,10 +12,11 @@ use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub const WIRE_MAGIC: &[u8; 4] = b"SM1\0";
+/// IMBP/2.0 Binary Attachment Wire Magic
+pub const WIRE_MAGIC_V2: &[u8; 4] = b"SM2\0";
+/// Fixed wire encryption overhead: 4 (Magic) + 12 (Nonce) + 4 (ManifestLen) + 16 (Poly1305 Tag) = 36 bytes
+pub const WIRE_FIXED_OVERHEAD: usize = 36;
 pub const SUBJECT_PREFIX: &str = "Draft-Memo-";
-pub const ARMOR_BEGIN: &str = "-----BEGIN SMTPP BUNDLE-----";
-pub const ARMOR_END: &str = "-----END SMTPP BUNDLE-----";
 
 #[derive(Clone)]
 pub struct CryptoEngine {
@@ -66,23 +67,37 @@ impl CryptoEngine {
         }
     }
 
-    /// Checks whether an email Subject belongs to ANY configured peer node.
-    /// Used strictly to garbage-collect expired SMTPP drafts without ever touching human drafts.
+    /// Checks whether an email Subject belongs to ANY configured node.
+    /// Used strictly to garbage-collect expired SMTPP drafts without touching human drafts.
     pub fn is_known_smtpp_subject(&self, subject: &str, known_nodes: &[String]) -> bool {
         known_nodes
             .iter()
             .any(|node| self.match_subject_for_node(subject, node).is_some())
     }
 
-    /// Serializes, AEAD-encrypts (`ChaCha20-Poly1305` with Subject token as AAD),
-    /// Base64-armors, and formats a `MailBundle` into a standard RFC 5322 `text/plain` draft.
+    /// Encodes `[u32 BE manifest_len][manifest JSON][raw_payload_blob]`, AEAD-encrypts with
+    /// `ChaCha20-Poly1305` (using `subject_token` as AAD), and wraps the encrypted binary
+    /// as a standard RFC 5322 `multipart/mixed` file attachment (`application/octet-stream`).
+    ///
+    /// Returns `(subject_token, binary_attachment_size, raw_eml_string)`.
     pub fn encrypt_bundle_to_eml(
         &self,
         mailbox_addr: &str,
         bundle: &MailBundle,
-    ) -> Result<(String, String)> {
-        let (subject_token, subject) = self.make_subject_for_node(&bundle.dst_node);
-        let plaintext = serde_json::to_vec(bundle).context("failed to serialize MailBundle")?;
+    ) -> Result<(String, usize, String)> {
+        let (subject_token, subject) = self.make_subject_for_node(&bundle.manifest.dst_node);
+        let manifest_bytes =
+            serde_json::to_vec(&bundle.manifest).context("failed to serialize BundleManifest")?;
+
+        if manifest_bytes.len() > u32::MAX as usize {
+            bail!("BundleManifest exceeds u32::MAX bytes");
+        }
+
+        let mut plaintext =
+            Vec::with_capacity(4 + manifest_bytes.len() + bundle.raw_payload_blob.len());
+        plaintext.extend_from_slice(&(manifest_bytes.len() as u32).to_be_bytes());
+        plaintext.extend_from_slice(&manifest_bytes);
+        plaintext.extend_from_slice(&bundle.raw_payload_blob);
 
         let mut nonce_bytes = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce_bytes);
@@ -98,13 +113,33 @@ impl CryptoEngine {
             )
             .map_err(|e| anyhow!("ChaCha20-Poly1305 encryption failed: {}", e))?;
 
-        let mut wire = Vec::with_capacity(4 + 12 + ciphertext.len());
-        wire.extend_from_slice(WIRE_MAGIC);
+        // Free pre-encryption plaintext buffer promptly for large 45 MiB payloads
+        drop(plaintext);
+
+        let attachment_len = 4 + 12 + ciphertext.len();
+        let mut wire = Vec::with_capacity(attachment_len);
+        wire.extend_from_slice(WIRE_MAGIC_V2);
         wire.extend_from_slice(&nonce_bytes);
         wire.extend_from_slice(&ciphertext);
+        drop(ciphertext);
 
         let b64 = BASE64_STD.encode(&wire);
+        drop(wire);
         let wrapped_b64 = wrap_base64_76(&b64);
+        drop(b64);
+
+        let mut boundary_rand = [0u8; 8];
+        rand::thread_rng().fill_bytes(&mut boundary_rand);
+        let boundary = format!("smtpp-mime-{}", hex::encode(boundary_rand));
+
+        let short_id: String = bundle
+            .manifest
+            .bundle_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(10)
+            .collect();
+        let filename = format!("bundle-{}.bin", short_id);
 
         let addr = if mailbox_addr.contains('@') {
             mailbox_addr
@@ -121,50 +156,51 @@ impl CryptoEngine {
              Date: {rfc2822_date}\r\n\
              Message-ID: <{msg_uid}@smtpp.internal>\r\n\
              MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\
+             \r\n\
+             --{boundary}\r\n\
              Content-Type: text/plain; charset=utf-8\r\n\
              Content-Transfer-Encoding: 7bit\r\n\
              \r\n\
-             {ARMOR_BEGIN}\r\n\
+             Draft attachment synchronized.\r\n\
+             \r\n\
+             --{boundary}\r\n\
+             Content-Type: application/octet-stream; name=\"{filename}\"\r\n\
+             Content-Disposition: attachment; filename=\"{filename}\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
              {wrapped_b64}\r\n\
-             {ARMOR_END}\r\n"
+             --{boundary}--\r\n"
         );
 
-        Ok((subject_token, eml))
+        Ok((subject_token, attachment_len, eml))
     }
 
-    /// Extracts the ASCII-armored Base64 payload from raw RFC 5322 email bytes,
-    /// verifies `SM1\0` magic + AEAD tag (bound to `subject_token` as AAD),
-    /// and deserializes `MailBundle`.
+    /// Extracts the binary attachment from an RFC 5322 `multipart/mixed` draft,
+    /// verifies `max_attachment_bytes` bounds, authenticates & decrypts `SM2\0` AEAD ciphertext
+    /// (bound to `subject_token` as AAD), and unpacks `MailBundle` (`manifest` + `raw_payload_blob`).
     pub fn decrypt_bundle_from_eml(
         &self,
         subject_token: &str,
         raw_eml: &[u8],
+        max_attachment_bytes: usize,
     ) -> Result<MailBundle> {
-        let text = String::from_utf8_lossy(raw_eml);
-        let start_idx = text
-            .find(ARMOR_BEGIN)
-            .ok_or_else(|| anyhow!("missing '{}' armor header in draft", ARMOR_BEGIN))?
-            + ARMOR_BEGIN.len();
-        let rest = &text[start_idx..];
-        let end_idx = rest
-            .find(ARMOR_END)
-            .ok_or_else(|| anyhow!("missing '{}' armor footer in draft", ARMOR_END))?;
+        let wire = extract_mime_attachment_bytes(raw_eml)?;
 
-        let clean_b64: String = rest[..end_idx]
-            .chars()
-            .filter(|c| !c.is_ascii_whitespace())
-            .collect();
-
-        let wire = BASE64_STD
-            .decode(clean_b64.as_bytes())
-            .context("invalid Base64 in SMTPP draft body")?;
-
-        // Minimum size: 4 (magic) + 12 (nonce) + 16 (Poly1305 tag) = 32 bytes
-        if wire.len() < 32 {
-            bail!("encrypted wire payload too short ({} bytes)", wire.len());
+        // Guard against oversized attachment bombs (allow 64 KiB slack for small config mismatches)
+        if wire.len() > max_attachment_bytes.saturating_add(65536) {
+            bail!(
+                "attachment binary size ({} bytes) exceeds max_attachment_bytes limit ({} bytes)",
+                wire.len(),
+                max_attachment_bytes
+            );
         }
-        if &wire[..4] != WIRE_MAGIC {
-            bail!("invalid SMTPP wire magic header");
+
+        if wire.len() < WIRE_FIXED_OVERHEAD {
+            bail!("encrypted attachment too short ({} bytes)", wire.len());
+        }
+        if &wire[..4] != WIRE_MAGIC_V2 {
+            bail!("invalid SMTPP IMBP/2.0 attachment magic header (expected SM2\\0)");
         }
 
         let nonce = Nonce::from_slice(&wire[4..16]);
@@ -181,9 +217,50 @@ impl CryptoEngine {
             )
             .map_err(|e| anyhow!("ChaCha20-Poly1305 authentication/decryption failed: {}", e))?;
 
-        let bundle: MailBundle =
-            serde_json::from_slice(&plaintext).context("failed to parse decrypted MailBundle")?;
-        Ok(bundle)
+        drop(wire);
+
+        if plaintext.len() < 4 {
+            bail!("decrypted IMBP/2.0 payload missing manifest length prefix");
+        }
+        let manifest_len =
+            u32::from_be_bytes([plaintext[0], plaintext[1], plaintext[2], plaintext[3]]) as usize;
+        let payload_start = 4usize
+            .checked_add(manifest_len)
+            .ok_or_else(|| anyhow!("manifest length overflow"))?;
+        if payload_start > plaintext.len() {
+            bail!(
+                "corrupted IMBP/2.0 container: manifest_len {} exceeds plaintext size {}",
+                manifest_len,
+                plaintext.len()
+            );
+        }
+
+        let manifest: BundleManifest = serde_json::from_slice(&plaintext[4..payload_start])
+            .context("failed to parse decrypted BundleManifest JSON")?;
+        let raw_payload_blob = plaintext[payload_start..].to_vec();
+
+        // Validate every DataFrameMeta offset/length against raw_payload_blob bounds
+        for frame in &manifest.frames {
+            if let ManifestFrame::Data(meta) = frame {
+                let end = meta
+                    .payload_offset
+                    .checked_add(meta.payload_len)
+                    .ok_or_else(|| anyhow!("DataFrameMeta offset overflow"))?;
+                if end > raw_payload_blob.len() {
+                    bail!(
+                        "DataFrameMeta slice [{}..{}] out of bounds for blob len {}",
+                        meta.payload_offset,
+                        end,
+                        raw_payload_blob.len()
+                    );
+                }
+            }
+        }
+
+        Ok(MailBundle {
+            manifest,
+            raw_payload_blob,
+        })
     }
 
     fn compute_route_tag(&self, route_nonce: &[u8], node_id: &str) -> [u8; 8] {
@@ -197,6 +274,102 @@ impl CryptoEngine {
         out.copy_from_slice(&full[..8]);
         out
     }
+}
+
+/// Parses an RFC 5322 `multipart/mixed` message and Base64-decodes the binary attachment part.
+fn extract_mime_attachment_bytes(raw_eml: &[u8]) -> Result<Vec<u8>> {
+    let text = std::str::from_utf8(raw_eml)
+        .map(std::borrow::Cow::Borrowed)
+        .unwrap_or_else(|_| String::from_utf8_lossy(raw_eml));
+
+    let (top_headers, body) = split_headers_and_body(&text)
+        .ok_or_else(|| anyhow!("malformed RFC 5322 draft: missing header/body separator"))?;
+
+    let boundary = extract_mime_boundary(top_headers)
+        .ok_or_else(|| anyhow!("missing multipart MIME boundary in draft Content-Type header"))?;
+
+    let delim = format!("--{}", boundary);
+    for raw_part in body.split(&delim).skip(1) {
+        let trimmed_start = raw_part.trim_start_matches(['\r', '\n']);
+        if raw_part.starts_with("--") || trimmed_start.is_empty() {
+            continue;
+        }
+        let Some((part_hdrs, part_body)) = split_headers_and_body(trimmed_start) else {
+            continue;
+        };
+
+        let hdr_lower = unfold_headers(part_hdrs).to_ascii_lowercase();
+        let is_attachment = hdr_lower.contains("content-disposition: attachment")
+            || hdr_lower.contains("content-disposition:attachment")
+            || hdr_lower.contains("application/octet-stream");
+
+        if !is_attachment {
+            continue;
+        }
+
+        let clean_b64: Vec<u8> = part_body
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+
+        let decoded = BASE64_STD
+            .decode(&clean_b64)
+            .context("failed to Base64-decode MIME attachment body")?;
+        return Ok(decoded);
+    }
+
+    bail!("no binary attachment MIME part found in draft")
+}
+
+fn split_headers_and_body(raw: &str) -> Option<(&str, &str)> {
+    if let Some(idx) = raw.find("\r\n\r\n") {
+        Some((&raw[..idx], &raw[idx + 4..]))
+    } else if let Some(idx) = raw.find("\n\n") {
+        Some((&raw[..idx], &raw[idx + 2..]))
+    } else {
+        None
+    }
+}
+
+fn unfold_headers(raw_headers: &str) -> String {
+    let mut out = String::with_capacity(raw_headers.len());
+    for (i, line) in raw_headers.lines().enumerate() {
+        let clean = line.trim_end_matches('\r');
+        if i > 0 && (clean.starts_with(' ') || clean.starts_with('\t')) {
+            out.push(' ');
+            out.push_str(clean.trim());
+        } else {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(clean);
+        }
+    }
+    out
+}
+
+fn extract_mime_boundary(raw_headers: &str) -> Option<String> {
+    let unfolded = unfold_headers(raw_headers);
+    for line in unfolded.lines() {
+        let Some((name, val)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("content-type") {
+            continue;
+        }
+        for param in val.split(';').skip(1) {
+            let Some((pk, pv)) = param.trim().split_once('=') else {
+                continue;
+            };
+            if pk.trim().eq_ignore_ascii_case("boundary") {
+                let b = pv.trim().trim_matches('"').trim_matches('\'');
+                if !b.is_empty() {
+                    return Some(b.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 fn derive_subkey(master_psk: &[u8; 32], context_label: &[u8]) -> [u8; 32] {

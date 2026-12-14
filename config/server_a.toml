@@ -31,9 +31,9 @@ poll_jitter_secs = 5
 # 64 位十六进制 (256-bit) 预共享主密钥，所有共享该草稿箱的 Rust 服务端必须一致
 psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
 
-# 合并打包上限 (4 MiB) 与单消息自动分片阈值 (512 KiB)
-max_bundle_bytes = 4194304
-max_fragment_bytes = 524288
+# 单封草稿二进制文件附件默认上限 (45 MiB = 47,185,920 Bytes) 与超大文件自动分片阈值 (44 MiB)
+max_attachment_bytes = 47185920
+max_fragment_bytes = 46137344
 ack_timeout_secs = 180
 max_retries = 3
 draft_ttl_secs = 86400

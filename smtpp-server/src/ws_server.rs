@@ -1,5 +1,5 @@
 use crate::crypto::constant_time_eq;
-use crate::protocol::{now_ms, ClientWsFrame, ServerWsFrame, PROTOCOL_VERSION};
+use crate::protocol::{now_ms, ClientWsFrame, ServerWsFrame, EWSP_PROTOCOL_VERSION};
 use crate::router::RouterCore;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -12,7 +12,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{
+    tungstenite::{protocol::WebSocketConfig, Message},
+    WebSocketStream,
+};
 use tracing::{debug, error, info, warn};
 
 pub async fn run_ws_server(
@@ -44,18 +47,33 @@ pub async fn run_ws_server(
                         let peer_ip = peer_addr.ip();
                         let router_clone = Arc::clone(&router);
                         let tls_clone = tls_acceptor.clone();
+                        let max_ws_bytes = router.config().ws.max_ws_frame_bytes;
 
                         tokio::spawn(async move {
+                            let mut ws_cfg = WebSocketConfig::default();
+                            ws_cfg.max_message_size = Some(max_ws_bytes);
+                            ws_cfg.max_frame_size = Some(max_ws_bytes);
+
                             let res = if let Some(acceptor) = tls_clone {
                                 match acceptor.accept(tcp_stream).await {
-                                    Ok(tls_stream) => match tokio_tungstenite::accept_async(tls_stream).await {
+                                    Ok(tls_stream) => match tokio_tungstenite::accept_async_with_config(
+                                        tls_stream,
+                                        Some(ws_cfg),
+                                    )
+                                    .await
+                                    {
                                         Ok(ws) => handle_ws_connection(ws, peer_ip, router_clone).await,
                                         Err(e) => Err(e.into()),
                                     },
                                     Err(e) => Err(e.into()),
                                 }
                             } else {
-                                match tokio_tungstenite::accept_async(tcp_stream).await {
+                                match tokio_tungstenite::accept_async_with_config(
+                                    tcp_stream,
+                                    Some(ws_cfg),
+                                )
+                                .await
+                                {
                                     Ok(ws) => handle_ws_connection(ws, peer_ip, router_clone).await,
                                     Err(e) => Err(e.into()),
                                 }
@@ -149,11 +167,11 @@ where
         }
     };
 
-    if version != PROTOCOL_VERSION {
+    if version != EWSP_PROTOCOL_VERSION {
         let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
             reason: format!(
                 "Unsupported EWSP version {} (expected {})",
-                version, PROTOCOL_VERSION
+                version, EWSP_PROTOCOL_VERSION
             ),
         })?;
         let _ = ws_sink.send(Message::Text(err_json)).await;

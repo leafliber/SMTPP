@@ -1,6 +1,9 @@
-# Rust build artifacts
+# Rust build artifacts & Docker offline distribution bundles
 /smtpp-server/target/
 **/target/
+/dist/
+*.tar
+*.tar.gz
 
 # Python bytecode & virtual environments
 __pycache__/

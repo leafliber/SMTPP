@@ -1,9 +1,10 @@
 use crate::config::{RouteEntry, ServerConfig};
+use crate::crypto::WIRE_FIXED_OVERHEAD;
 use crate::protocol::{
-    now_ms, BundleAck, DataFrame, DeliveryStatus, DestinationInfo, InternalFrame, MailBundle,
-    ReceiptFrame, ServerWsFrame, PROTOCOL_VERSION,
+    now_ms, BundleAck, BundleManifest, DataFrameMeta, DeliveryStatus, DestinationInfo, MailBundle,
+    ManifestFrame, QueuedInternalFrame, ReceiptFrame, ServerWsFrame, IMBP_PROTOCOL_VERSION,
 };
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
@@ -29,7 +30,6 @@ impl BoundedDedupSet {
         }
     }
 
-    /// Inserts `id` and returns `true` if it was newly inserted (`false` if duplicate).
     fn insert(&mut self, id: String) -> bool {
         if self.set.contains(&id) {
             return false;
@@ -58,7 +58,8 @@ struct PendingLocalDelivery {
     src_node: String,
     dst_codename: String,
     content_type: String,
-    payload_b64: String,
+    /// Stored as raw binary bytes in memory; Base64-encoded only on WS dispatch
+    payload: Vec<u8>,
     sent_at_ms: u64,
 }
 
@@ -72,8 +73,7 @@ struct TrackedOriginMessage {
 #[derive(Default)]
 struct PeerOutbox {
     acks: Vec<BundleAck>,
-    frames: VecDeque<InternalFrame>,
-    frame_msg_ids: HashSet<String>,
+    frames: VecDeque<QueuedInternalFrame>,
 }
 
 pub struct InFlightBundle {
@@ -97,15 +97,10 @@ struct ReassemblyEntry {
 struct RouterInner {
     next_session_id: u64,
     sessions: HashMap<String, LiveSession>,
-    /// Unacknowledged deliveries per local codename (persisted across WS reconnects until DELIVER_ACK)
     delivery_queues: HashMap<String, VecDeque<PendingLocalDelivery>>,
-    /// Tracks local senders so async STATUS transitions can be pushed back to originating WS client
     tracked_origins: HashMap<String, TrackedOriginMessage>,
-    /// Coalescing outbox per peer server node
     peer_outboxes: HashMap<String, PeerOutbox>,
-    /// Unacknowledged bundles awaiting piggybacked BundleAck from remote node
     in_flight_bundles: HashMap<String, InFlightBundle>,
-    /// Partial multi-fragment message buffers
     reassembly_pool: HashMap<String, ReassemblyEntry>,
     seen_bundles: BoundedDedupSet,
     seen_messages: BoundedDedupSet,
@@ -147,9 +142,6 @@ impl RouterCore {
         &self.cfg
     }
 
-    /// Validates client IP and requested codename against the static routing table.
-    /// If `claimed_codename` is `None`, attempts automatic resolution when `peer_ip`
-    /// uniquely maps to a single local route on this server node.
     pub fn authenticate_route(
         &self,
         peer_ip: IpAddr,
@@ -199,7 +191,6 @@ impl RouterCore {
         }
     }
 
-    /// Lists logical destination codenames (never exposing underlying IP addresses).
     pub fn list_destinations_for(&self, caller_codename: &str) -> Vec<DestinationInfo> {
         let local_node = &self.cfg.node.node_id;
         let mut list: Vec<DestinationInfo> = self
@@ -216,8 +207,6 @@ impl RouterCore {
         list
     }
 
-    /// Registers an authenticated WebSocket session and returns `(session_id, pending_offline_count)`.
-    /// Also flushes any queued offline deliveries immediately to `tx`.
     pub async fn register_session(&self, codename: &str, tx: WsOutboundTx) -> (u64, usize) {
         let mut inner = self.inner.lock().await;
         let session_id = inner.next_session_id;
@@ -244,7 +233,7 @@ impl RouterCore {
                 src_codename: item.src_codename.clone(),
                 dst_codename: item.dst_codename.clone(),
                 content_type: item.content_type.clone(),
-                payload_b64: item.payload_b64.clone(),
+                payload_b64: BASE64_STD.encode(&item.payload),
                 sent_at_ms: item.sent_at_ms,
                 delivered_at_ms: now,
             });
@@ -269,7 +258,6 @@ impl RouterCore {
         }
     }
 
-    /// Handles an outbound `SEND` frame from a locally authenticated WebSocket client.
     pub async fn handle_client_send(
         &self,
         src_codename: &str,
@@ -315,17 +303,17 @@ impl RouterCore {
                 return;
             }
         };
+        drop(payload_b64);
 
         let local_node = &self.cfg.node.node_id;
 
-        // Same-server local route shortcut
         if &dst_route.owner_node == local_node {
             let mut inner = self.inner.lock().await;
             inner.tracked_origins.insert(
                 msg_id.clone(),
                 TrackedOriginMessage {
                     src_codename: src_codename.to_string(),
-                    client_req_id: client_req_id.clone(),
+                    client_req_id,
                     dst_codename: dst_codename.to_string(),
                 },
             );
@@ -338,7 +326,7 @@ impl RouterCore {
                     src_node: local_node.clone(),
                     dst_codename: dst_codename.to_string(),
                     content_type,
-                    payload_b64,
+                    payload: raw_payload,
                     sent_at_ms,
                 },
             );
@@ -357,13 +345,16 @@ impl RouterCore {
             return;
         }
 
-        // Cross-node route via shared IMAP Drafts folder: fragment if large & queue for coalescing
-        let max_frag = self.cfg.mail.max_fragment_bytes.max(1024);
-        let chunks: Vec<&[u8]> = if raw_payload.is_empty() {
-            vec![&[]]
+        // Cross-node route via shared IMAP Drafts MIME attachments:
+        // Only split into fragments when payload exceeds `effective_max_fragment_bytes` (~44 MiB)
+        let max_frag = self.cfg.mail.effective_max_fragment_bytes();
+        let total_bytes = raw_payload.len();
+        let chunks: Vec<Vec<u8>> = if raw_payload.is_empty() {
+            vec![Vec::new()]
         } else {
-            raw_payload.chunks(max_frag).collect()
+            raw_payload.chunks(max_frag).map(|s| s.to_vec()).collect()
         };
+        drop(raw_payload);
         let frag_total = chunks.len() as u32;
 
         let mut inner = self.inner.lock().await;
@@ -380,19 +371,18 @@ impl RouterCore {
             .peer_outboxes
             .entry(dst_route.owner_node.clone())
             .or_default();
-        outbox.frame_msg_ids.insert(msg_id.clone());
 
-        for (idx, slice) in chunks.into_iter().enumerate() {
-            outbox.frames.push_back(InternalFrame::Data(DataFrame {
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            outbox.frames.push_back(QueuedInternalFrame::Data {
                 msg_id: msg_id.clone(),
                 src_codename: src_codename.to_string(),
                 dst_codename: dst_codename.to_string(),
                 frag_idx: idx as u32,
                 frag_total,
                 content_type: content_type.clone(),
-                payload_b64: BASE64_STD.encode(slice),
+                payload: chunk,
                 sent_at_ms,
-            }));
+            });
         }
 
         info!(
@@ -400,9 +390,9 @@ impl RouterCore {
             src = src_codename,
             dst = dst_codename,
             dst_node = %dst_route.owner_node,
-            bytes = raw_payload.len(),
+            bytes = total_bytes,
             fragments = frag_total,
-            "Message accepted into outbound Draft coalescing queue"
+            "Payload accepted into outbound MIME attachment coalescing queue"
         );
 
         Self::notify_origin_locked(
@@ -410,14 +400,12 @@ impl RouterCore {
             &msg_id,
             DeliveryStatus::Queued,
             format!(
-                "Queued for peer node '{}' ({} fragment(s), next sync cycle <= {}s)",
-                dst_route.owner_node, frag_total, self.cfg.mail.poll_interval_secs
+                "Queued for peer node '{}' ({} bytes in {} attachment fragment(s), next sync <= {}s)",
+                dst_route.owner_node, total_bytes, frag_total, self.cfg.mail.poll_interval_secs
             ),
         );
     }
 
-    /// Processes `DELIVER_ACK` from a receiving WebSocket client, removing the message from
-    /// its offline/pending buffer and emitting an end-to-end `DELIVERED` receipt.
     pub async fn handle_client_deliver_ack(&self, dst_codename: &str, msg_id: &str) {
         let mut inner = self.inner.lock().await;
         let Some(queue) = inner.delivery_queues.get_mut(dst_codename) else {
@@ -445,50 +433,54 @@ impl RouterCore {
             );
             inner.tracked_origins.remove(msg_id);
         } else {
-            // Queue piggybacked end-to-end receipt back to originating peer node
             let outbox = inner
                 .peer_outboxes
                 .entry(delivered_item.src_node.clone())
                 .or_default();
-            outbox.frames.push_back(InternalFrame::Receipt(ReceiptFrame {
-                msg_id: delivered_item.msg_id,
-                src_codename: delivered_item.src_codename,
-                dst_codename: dst_codename.to_string(),
-                status: DeliveryStatus::Delivered,
-                detail: format!("Delivered and acknowledged by '{}'", dst_codename),
-                ts_ms: now_ms(),
-            }));
+            outbox
+                .frames
+                .push_back(QueuedInternalFrame::Receipt(ReceiptFrame {
+                    msg_id: delivered_item.msg_id,
+                    src_codename: delivered_item.src_codename,
+                    dst_codename: dst_codename.to_string(),
+                    status: DeliveryStatus::Delivered,
+                    detail: format!("Delivered and acknowledged by '{}'", dst_codename),
+                    ts_ms: now_ms(),
+                }));
         }
     }
 
-    /// Ingests a decrypted `MailBundle` fetched from the shared Drafts folder.
+    /// Ingests a decrypted `MailBundle` (`BundleManifest` + `raw_payload_blob`) from a Draft attachment.
     pub async fn ingest_incoming_bundle(&self, bundle: MailBundle) -> Result<()> {
-        if bundle.dst_node != self.cfg.node.node_id {
+        let MailBundle {
+            manifest,
+            raw_payload_blob,
+        } = bundle;
+
+        if manifest.dst_node != self.cfg.node.node_id {
             bail!(
                 "bundle destination mismatch: expected '{}', got '{}'",
                 self.cfg.node.node_id,
-                bundle.dst_node
+                manifest.dst_node
             );
         }
 
         let mut inner = self.inner.lock().await;
 
-        // Always enqueue piggybacked BundleAck back to sender (even if duplicate, in case prior ACK was lost)
         inner
             .peer_outboxes
-            .entry(bundle.src_node.clone())
+            .entry(manifest.src_node.clone())
             .or_default()
             .acks
             .push(BundleAck {
-                bundle_id: bundle.bundle_id.clone(),
+                bundle_id: manifest.bundle_id.clone(),
             });
 
-        // Process piggybacked ACKs for our previously sent bundles
-        for ack in &bundle.acks {
+        for ack in &manifest.acks {
             if let Some(inflight) = inner.in_flight_bundles.remove(&ack.bundle_id) {
                 info!(
                     bundle_id = %ack.bundle_id,
-                    peer = %bundle.src_node,
+                    peer = %manifest.src_node,
                     "Received piggybacked BundleAck from peer server"
                 );
                 for mid in &inflight.data_msg_ids {
@@ -496,35 +488,40 @@ impl RouterCore {
                         &inner,
                         mid,
                         DeliveryStatus::PeerAcked,
-                        format!("Remote server '{}' fetched and acknowledged draft", bundle.src_node),
+                        format!(
+                            "Remote server '{}' fetched and acknowledged attachment draft",
+                            manifest.src_node
+                        ),
                     );
                 }
             }
         }
 
-        // Bundle-level idempotency check
-        if !inner.seen_bundles.insert(bundle.bundle_id.clone()) {
+        if !inner.seen_bundles.insert(manifest.bundle_id.clone()) {
             debug!(
-                bundle_id = %bundle.bundle_id,
+                bundle_id = %manifest.bundle_id,
                 "Duplicate MailBundle ignored (piggybacked ACK re-queued)"
             );
             return Ok(());
         }
 
         info!(
-            bundle_id = %bundle.bundle_id,
-            src_node = %bundle.src_node,
-            frames = bundle.frames.len(),
-            acks = bundle.acks.len(),
-            "Ingesting decrypted MailBundle from Drafts"
+            bundle_id = %manifest.bundle_id,
+            src_node = %manifest.src_node,
+            frames = manifest.frames.len(),
+            blob_bytes = raw_payload_blob.len(),
+            acks = manifest.acks.len(),
+            "Ingesting decrypted MIME attachment MailBundle"
         );
 
-        for frame in bundle.frames {
+        for frame in manifest.frames {
             match frame {
-                InternalFrame::Data(df) => {
-                    self.ingest_data_frame_locked(&mut inner, &bundle.src_node, df)?;
+                ManifestFrame::Data(meta) => {
+                    let slice = &raw_payload_blob
+                        [meta.payload_offset..meta.payload_offset + meta.payload_len];
+                    self.ingest_data_frame_locked(&mut inner, &manifest.src_node, meta, slice)?;
                 }
-                InternalFrame::Receipt(rf) => {
+                ManifestFrame::Receipt(rf) => {
                     Self::notify_origin_locked(&inner, &rf.msg_id, rf.status, rf.detail);
                     if rf.status == DeliveryStatus::Delivered || rf.status == DeliveryStatus::Failed
                     {
@@ -541,47 +538,48 @@ impl RouterCore {
         &self,
         inner: &mut RouterInner,
         src_node: &str,
-        df: DataFrame,
+        meta: DataFrameMeta,
+        chunk_bytes: &[u8],
     ) -> Result<()> {
-        let Some(route) = self.routes.get(&df.dst_codename) else {
+        let Some(route) = self.routes.get(&meta.dst_codename) else {
             warn!(
-                msg_id = %df.msg_id,
-                dst = %df.dst_codename,
+                msg_id = %meta.msg_id,
+                dst = %meta.dst_codename,
                 "Dropping incoming DATA frame for unknown codename"
             );
             return Ok(());
         };
         if route.owner_node != self.cfg.node.node_id {
             warn!(
-                msg_id = %df.msg_id,
-                dst = %df.dst_codename,
+                msg_id = %meta.msg_id,
+                dst = %meta.dst_codename,
                 owner = %route.owner_node,
                 "Dropping incoming DATA frame not owned by local server"
             );
             return Ok(());
         }
 
-        if df.frag_total == 0 || df.frag_idx >= df.frag_total {
-            warn!(msg_id = %df.msg_id, "Invalid fragment indices in DATA frame");
+        if meta.frag_total == 0 || meta.frag_idx >= meta.frag_total {
+            warn!(msg_id = %meta.msg_id, "Invalid fragment indices in DATA frame");
             return Ok(());
         }
 
-        // Fast path: single-fragment message
-        if df.frag_total == 1 {
-            if !inner.seen_messages.insert(df.msg_id.clone()) {
+        // Fast path: unfragmented message/file (up to ~44 MiB)
+        if meta.frag_total == 1 {
+            if !inner.seen_messages.insert(meta.msg_id.clone()) {
                 return Ok(());
             }
             let online = Self::enqueue_local_delivery_locked(
                 &self.cfg,
                 inner,
                 PendingLocalDelivery {
-                    msg_id: df.msg_id.clone(),
-                    src_codename: df.src_codename.clone(),
+                    msg_id: meta.msg_id.clone(),
+                    src_codename: meta.src_codename.clone(),
                     src_node: src_node.to_string(),
-                    dst_codename: df.dst_codename.clone(),
-                    content_type: df.content_type,
-                    payload_b64: df.payload_b64,
-                    sent_at_ms: df.sent_at_ms,
+                    dst_codename: meta.dst_codename.clone(),
+                    content_type: meta.content_type,
+                    payload: chunk_bytes.to_vec(),
+                    sent_at_ms: meta.sent_at_ms,
                 },
             );
             if !online {
@@ -590,10 +588,10 @@ impl RouterCore {
                     .entry(src_node.to_string())
                     .or_default()
                     .frames
-                    .push_back(InternalFrame::Receipt(ReceiptFrame {
-                        msg_id: df.msg_id,
-                        src_codename: df.src_codename,
-                        dst_codename: df.dst_codename,
+                    .push_back(QueuedInternalFrame::Receipt(ReceiptFrame {
+                        msg_id: meta.msg_id,
+                        src_codename: meta.src_codename,
+                        dst_codename: meta.dst_codename,
                         status: DeliveryStatus::QueuedOffline,
                         detail: "Target client offline; stored in remote offline queue".to_string(),
                         ts_ms: now_ms(),
@@ -602,36 +600,32 @@ impl RouterCore {
             return Ok(());
         }
 
-        // Multi-fragment reassembly path
-        let chunk_bytes = BASE64_STD
-            .decode(df.payload_b64.trim())
-            .context("invalid Base64 in incoming fragment")?;
-
+        // Multi-attachment large file (>44 MiB) reassembly path
         let entry = inner
             .reassembly_pool
-            .entry(df.msg_id.clone())
+            .entry(meta.msg_id.clone())
             .or_insert_with(|| ReassemblyEntry {
-                src_codename: df.src_codename.clone(),
+                src_codename: meta.src_codename.clone(),
                 src_node: src_node.to_string(),
-                dst_codename: df.dst_codename.clone(),
-                content_type: df.content_type.clone(),
-                sent_at_ms: df.sent_at_ms,
-                frag_total: df.frag_total,
+                dst_codename: meta.dst_codename.clone(),
+                content_type: meta.content_type.clone(),
+                sent_at_ms: meta.sent_at_ms,
+                frag_total: meta.frag_total,
                 chunks: BTreeMap::new(),
                 first_seen: Instant::now(),
             });
 
-        if entry.frag_total != df.frag_total {
-            warn!(msg_id = %df.msg_id, "Mismatched frag_total across fragments; dropping");
-            inner.reassembly_pool.remove(&df.msg_id);
+        if entry.frag_total != meta.frag_total {
+            warn!(msg_id = %meta.msg_id, "Mismatched frag_total across fragments; dropping");
+            inner.reassembly_pool.remove(&meta.msg_id);
             return Ok(());
         }
 
-        entry.chunks.insert(df.frag_idx, chunk_bytes);
+        entry.chunks.insert(meta.frag_idx, chunk_bytes.to_vec());
 
         if entry.chunks.len() == entry.frag_total as usize {
-            let completed = inner.reassembly_pool.remove(&df.msg_id).unwrap();
-            if !inner.seen_messages.insert(df.msg_id.clone()) {
+            let completed = inner.reassembly_pool.remove(&meta.msg_id).unwrap();
+            if !inner.seen_messages.insert(meta.msg_id.clone()) {
                 return Ok(());
             }
             let total_len: usize = completed.chunks.values().map(|v| v.len()).sum();
@@ -641,32 +635,48 @@ impl RouterCore {
             }
 
             info!(
-                msg_id = %df.msg_id,
+                msg_id = %meta.msg_id,
                 fragments = completed.frag_total,
                 total_bytes = full_bytes.len(),
-                "Reassembled multi-fragment message"
+                "Reassembled multi-attachment large file/message"
             );
 
-            let _ = Self::enqueue_local_delivery_locked(
+            let online = Self::enqueue_local_delivery_locked(
                 &self.cfg,
                 inner,
                 PendingLocalDelivery {
-                    msg_id: df.msg_id,
-                    src_codename: completed.src_codename,
-                    src_node: completed.src_node,
-                    dst_codename: completed.dst_codename,
+                    msg_id: meta.msg_id.clone(),
+                    src_codename: completed.src_codename.clone(),
+                    src_node: completed.src_node.clone(),
+                    dst_codename: completed.dst_codename.clone(),
                     content_type: completed.content_type,
-                    payload_b64: BASE64_STD.encode(&full_bytes),
+                    payload: full_bytes,
                     sent_at_ms: completed.sent_at_ms,
                 },
             );
+            if !online {
+                inner
+                    .peer_outboxes
+                    .entry(completed.src_node)
+                    .or_default()
+                    .frames
+                    .push_back(QueuedInternalFrame::Receipt(ReceiptFrame {
+                        msg_id: meta.msg_id,
+                        src_codename: completed.src_codename,
+                        dst_codename: completed.dst_codename,
+                        status: DeliveryStatus::QueuedOffline,
+                        detail: "Target client offline; reassembled file buffered in offline queue"
+                            .to_string(),
+                        ts_ms: now_ms(),
+                    }));
+            }
         }
 
         Ok(())
     }
 
-    /// Drains pending outbound frames & piggybacked ACKs into coalesced `MailBundle`s
-    /// respecting `max_bundle_bytes`, plus collects timed-out bundles needing retransmission.
+    /// Coalesces outbound frames & piggybacked ACKs into binary `MailBundle`s whose encrypted
+    /// attachment wire size is guaranteed `<= max_attachment_bytes` (default 45 MiB).
     pub async fn prepare_outbound_bundles(&self) -> Vec<(MailBundle, Vec<String>, bool)> {
         let mut inner = self.inner.lock().await;
         let mut ready: Vec<(MailBundle, Vec<String>, bool)> = Vec::new();
@@ -695,9 +705,9 @@ impl RouterCore {
                     inflight.last_sent_at = Instant::now();
                     warn!(
                         bundle_id = %bid,
-                        dst_node = %inflight.bundle.dst_node,
+                        dst_node = %inflight.bundle.manifest.dst_node,
                         attempt = inflight.retries,
-                        "Bundle ACK timeout; scheduling retransmission to Drafts"
+                        "Bundle ACK timeout; scheduling attachment retransmission to Drafts"
                     );
                     ready.push((
                         inflight.bundle.clone(),
@@ -712,7 +722,7 @@ impl RouterCore {
             if let Some(failed) = inner.in_flight_bundles.remove(&bid) {
                 warn!(
                     bundle_id = %bid,
-                    dst_node = %failed.bundle.dst_node,
+                    dst_node = %failed.bundle.manifest.dst_node,
                     "Max retries exhausted for MailBundle; marking messages FAILED"
                 );
                 for mid in &failed.data_msg_ids {
@@ -722,7 +732,7 @@ impl RouterCore {
                         DeliveryStatus::Failed,
                         format!(
                             "Peer node '{}' did not acknowledge draft after {} retries",
-                            failed.bundle.dst_node, max_retries
+                            failed.bundle.manifest.dst_node, max_retries
                         ),
                     );
                     inner.tracked_origins.remove(mid);
@@ -730,53 +740,96 @@ impl RouterCore {
             }
         }
 
-        // 3. Coalesce new outbound frames + piggybacked ACKs per peer node
-        let max_bundle_bytes = self.cfg.mail.max_bundle_bytes;
+        // 3. Coalesce new outbound frames + piggybacked ACKs into <= 45 MiB binary attachments
+        let max_attachment_bytes = self.cfg.mail.max_attachment_bytes;
         let local_node = self.cfg.node.node_id.clone();
         let ttl_secs = self.cfg.mail.draft_ttl_secs;
 
         for (peer_node, outbox) in inner.peer_outboxes.iter_mut() {
             while !outbox.acks.is_empty() || !outbox.frames.is_empty() {
                 let acks = std::mem::take(&mut outbox.acks);
-                let mut frames = Vec::new();
-                let mut approx_bytes = 256usize + acks.len() * 64;
+                let mut manifest_frames = Vec::new();
+                let mut raw_payload_blob = Vec::new();
                 let mut msg_ids_in_bundle = HashSet::new();
 
+                // Conservative upper bound of encrypted attachment wire bytes:
+                // WIRE_FIXED_OVERHEAD (36) + base manifest JSON (~256) + 64 per ACK
+                let mut estimated_wire_bytes = WIRE_FIXED_OVERHEAD + 256 + acks.len() * 64;
+
                 while let Some(front) = outbox.frames.front() {
-                    let est = serde_json::to_vec(front).map(|v| v.len()).unwrap_or(512);
-                    if !frames.is_empty() && approx_bytes + est > max_bundle_bytes {
+                    let item_cost = match front {
+                        QueuedInternalFrame::Data {
+                            content_type,
+                            payload,
+                            ..
+                        } => 280 + content_type.len() + payload.len(),
+                        QueuedInternalFrame::Receipt(rf) => 240 + rf.detail.len(),
+                    };
+
+                    if !manifest_frames.is_empty()
+                        && estimated_wire_bytes + item_cost > max_attachment_bytes
+                    {
                         break;
                     }
-                    let frame = outbox.frames.pop_front().unwrap();
-                    if let InternalFrame::Data(ref df) = frame {
-                        msg_ids_in_bundle.insert(df.msg_id.clone());
+
+                    let item = outbox.frames.pop_front().unwrap();
+                    estimated_wire_bytes += item_cost;
+
+                    match item {
+                        QueuedInternalFrame::Data {
+                            msg_id,
+                            src_codename,
+                            dst_codename,
+                            frag_idx,
+                            frag_total,
+                            content_type,
+                            payload,
+                            sent_at_ms,
+                        } => {
+                            let offset = raw_payload_blob.len();
+                            let len = payload.len();
+                            raw_payload_blob.extend_from_slice(&payload);
+                            msg_ids_in_bundle.insert(msg_id.clone());
+                            manifest_frames.push(ManifestFrame::Data(DataFrameMeta {
+                                msg_id,
+                                src_codename,
+                                dst_codename,
+                                frag_idx,
+                                frag_total,
+                                content_type,
+                                payload_offset: offset,
+                                payload_len: len,
+                                sent_at_ms,
+                            }));
+                        }
+                        QueuedInternalFrame::Receipt(rf) => {
+                            manifest_frames.push(ManifestFrame::Receipt(rf));
+                        }
                     }
-                    approx_bytes += est;
-                    frames.push(frame);
                 }
 
                 let bundle_id = Uuid::new_v4().to_string();
                 let bundle = MailBundle {
-                    v: PROTOCOL_VERSION,
-                    bundle_id,
-                    src_node: local_node.clone(),
-                    dst_node: peer_node.clone(),
-                    created_at_ms: now_ms(),
-                    ttl_secs,
-                    acks,
-                    frames,
+                    manifest: BundleManifest {
+                        v: IMBP_PROTOCOL_VERSION,
+                        bundle_id,
+                        src_node: local_node.clone(),
+                        dst_node: peer_node.clone(),
+                        created_at_ms: now_ms(),
+                        ttl_secs,
+                        acks,
+                        frames: manifest_frames,
+                    },
+                    raw_payload_blob,
                 };
                 let data_msg_ids: Vec<String> = msg_ids_in_bundle.into_iter().collect();
                 ready.push((bundle, data_msg_ids, false));
             }
-            outbox.frame_msg_ids.clear();
         }
 
         ready
     }
 
-    /// Records a newly appended bundle into the ARQ in-flight tracker (if it carries frames)
-    /// and notifies local senders that their message reached the shared Drafts folder.
     pub async fn mark_bundle_appended(
         &self,
         bundle: MailBundle,
@@ -791,16 +844,14 @@ impl RouterCore {
                     mid,
                     DeliveryStatus::Appended,
                     format!(
-                        "Encrypted bundle '{}' written to IMAP Drafts for '{}'",
-                        bundle.bundle_id, bundle.dst_node
+                        "Encrypted MIME attachment '{}' written to IMAP Drafts for '{}'",
+                        bundle.manifest.bundle_id, bundle.manifest.dst_node
                     ),
                 );
             }
-            // Only track in-flight ARQ for bundles containing DATA or RECEIPT frames
-            // (pure ACK-only bundles must not trigger infinite ACK-of-ACK loops!)
-            if !bundle.frames.is_empty() {
+            if !bundle.manifest.frames.is_empty() {
                 inner.in_flight_bundles.insert(
-                    bundle.bundle_id.clone(),
+                    bundle.manifest.bundle_id.clone(),
                     InFlightBundle {
                         bundle,
                         last_sent_at: Instant::now(),
@@ -812,16 +863,40 @@ impl RouterCore {
         }
     }
 
-    /// Re-queues a bundle's frames & ACKs back into the peer outbox if `append_draft` failed transiently.
     pub async fn requeue_failed_append(&self, bundle: MailBundle, is_retransmit: bool) {
         if is_retransmit {
             return;
         }
+        let MailBundle {
+            manifest,
+            raw_payload_blob,
+        } = bundle;
+
         let mut inner = self.inner.lock().await;
-        let outbox = inner.peer_outboxes.entry(bundle.dst_node).or_default();
-        outbox.acks.extend(bundle.acks);
-        for frame in bundle.frames.into_iter().rev() {
-            outbox.frames.push_front(frame);
+        let outbox = inner.peer_outboxes.entry(manifest.dst_node).or_default();
+        outbox.acks.extend(manifest.acks);
+
+        for frame in manifest.frames.into_iter().rev() {
+            match frame {
+                ManifestFrame::Data(meta) => {
+                    let slice = raw_payload_blob
+                        [meta.payload_offset..meta.payload_offset + meta.payload_len]
+                        .to_vec();
+                    outbox.frames.push_front(QueuedInternalFrame::Data {
+                        msg_id: meta.msg_id,
+                        src_codename: meta.src_codename,
+                        dst_codename: meta.dst_codename,
+                        frag_idx: meta.frag_idx,
+                        frag_total: meta.frag_total,
+                        content_type: meta.content_type,
+                        payload: slice,
+                        sent_at_ms: meta.sent_at_ms,
+                    });
+                }
+                ManifestFrame::Receipt(rf) => {
+                    outbox.frames.push_front(QueuedInternalFrame::Receipt(rf));
+                }
+            }
         }
     }
 
@@ -848,7 +923,7 @@ impl RouterCore {
                 src_codename: item.src_codename,
                 dst_codename: item.dst_codename,
                 content_type: item.content_type,
-                payload_b64: item.payload_b64,
+                payload_b64: BASE64_STD.encode(&item.payload),
                 sent_at_ms: item.sent_at_ms,
                 delivered_at_ms: now_ms(),
             });

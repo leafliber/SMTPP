@@ -20,6 +20,7 @@ import base64
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import ssl
 import struct
@@ -40,6 +41,16 @@ except ImportError:
 
 PROTOCOL_VERSION = 1
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_WS_FRAME_BYTES = 128 * 1024 * 1024  # 128 MiB WebSocket frame budget for 45 MiB+ files
+
+
+def _fast_xor_mask(data: bytes, mask4: bytes) -> bytes:
+    """Applies RFC 6455 4-byte XOR masking at C speed even on 45 MiB+ payloads."""
+    n = len(data)
+    if n == 0:
+        return b""
+    full_mask = (mask4 * ((n // 4) + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(full_mask, "big")).to_bytes(n, "big")
 
 STAGE_ORDER: Dict[str, int] = {
     "QUEUED": 1,
@@ -210,7 +221,7 @@ class StdlibAsyncWebSocket:
             header.extend(struct.pack("!Q", length))
 
         header.extend(mask_key)
-        masked_payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+        masked_payload = _fast_xor_mask(payload, mask_key)
 
         async with self._write_lock:
             self._writer.write(bytes(header) + masked_payload)
@@ -237,8 +248,8 @@ class StdlibAsyncWebSocket:
 
         mask_key = await self._reader.readexactly(4) if masked else b""
         payload = await self._reader.readexactly(length) if length > 0 else b""
-        if masked:
-            payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+        if masked and payload:
+            payload = _fast_xor_mask(payload, mask_key)
 
         return fin, opcode, payload
 
@@ -258,7 +269,7 @@ class _TransportAdapter:
         force_stdlib: bool = False,
     ) -> "_TransportAdapter":
         if HAS_WEBSOCKETS_LIB and not force_stdlib:
-            kwargs: Dict[str, Any] = {"max_size": 16 * 1024 * 1024}
+            kwargs: Dict[str, Any] = {"max_size": MAX_WS_FRAME_BYTES}
             if url.startswith("wss://"):
                 kwargs["ssl"] = ssl_context or ssl.create_default_context()
             ws = await websockets.connect(url, **kwargs)
@@ -306,6 +317,17 @@ class InboundMessage:
 
     def text(self, encoding: str = "utf-8") -> str:
         return self.payload.decode(encoding, errors="replace")
+
+    def filename(self) -> Optional[str]:
+        """Extracts sanitized original filename from `content_type` parameter `name=...`."""
+        for part in self.content_type.split(";")[1:]:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                if k.strip().lower() in ("name", "filename"):
+                    clean = Path(v.strip().strip("\"'")).name
+                    if clean:
+                        return clean
+        return None
 
 
 @dataclass
@@ -456,6 +478,18 @@ class SmtppClient:
             dst_codename=dst_codename,
             payload=text.encode("utf-8"),
             content_type="text/plain; charset=utf-8",
+        )
+
+    async def send_file(self, dst_codename: str, file_path: Path | str) -> OutboundTracker:
+        """Reads an image or arbitrary large file, guesses MIME type, and submits via SMTPP."""
+        fpath = Path(file_path).expanduser()
+        guessed_mime, _ = mimetypes.guess_type(fpath.name)
+        base_mime = guessed_mime or "application/octet-stream"
+        content_type = f"{base_mime}; name={fpath.name}"
+        return await self.send_bytes(
+            dst_codename=dst_codename,
+            payload=fpath.read_bytes(),
+            content_type=content_type,
         )
 
     async def recv_message(self, timeout: Optional[float] = None) -> InboundMessage:
@@ -635,16 +669,22 @@ def _build_ssl_context(ca_cert: Optional[str], insecure: bool) -> Optional[ssl.S
 
 async def _print_inbound(msg: InboundMessage, save_dir: Optional[Path] = None) -> None:
     latency_s = max(0.0, (msg.delivered_at_ms - msg.sent_at_ms) / 1000.0)
-    if save_dir is not None:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        out_file = save_dir / f"{msg.src_codename}_{msg.msg_id}.bin"
+    orig_name = msg.filename()
+    is_binary_file = orig_name is not None or not (
+        "text" in msg.content_type or "json" in msg.content_type
+    )
+    if save_dir is not None or (orig_name is not None and is_binary_file):
+        target_dir = save_dir if save_dir is not None else Path("./smtpp_downloads")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        suffix_name = orig_name if orig_name else f"{msg.msg_id}.bin"
+        out_file = target_dir / f"{msg.src_codename}_{msg.msg_id[:8]}_{suffix_name}"
         out_file.write_bytes(msg.payload)
         print(
-            f"\n[DELIVER] {msg.src_codename} -> {msg.dst_codename} | msg_id={msg.msg_id} "
+            f"\n[DELIVER-FILE] {msg.src_codename} -> {msg.dst_codename} | type={msg.content_type} "
             f"| {len(msg.payload)} bytes | transit={latency_s:.1f}s | saved={out_file}",
             flush=True,
         )
-    elif "text" in msg.content_type or "json" in msg.content_type:
+    elif not is_binary_file:
         print(
             f"\n[DELIVER] {msg.src_codename} -> {msg.dst_codename} "
             f"(transit={latency_s:.1f}s, id={msg.msg_id[:8]}): {msg.text()}",
@@ -721,13 +761,9 @@ async def _run_interactive_cli(args: argparse.Namespace) -> None:
                 if not fpath.is_file():
                     print(f"File not found: {fpath}")
                     continue
-                data = fpath.read_bytes()
-                await client.send_bytes(
-                    parts[1],
-                    data,
-                    content_type=f"application/octet-stream; name={fpath.name}",
-                )
-                print(f"Submitted file '{fpath.name}' ({len(data)} bytes) to {parts[1]}")
+                size_bytes = fpath.stat().st_size
+                await client.send_file(parts[1], fpath)
+                print(f"Submitted file '{fpath.name}' ({size_bytes} bytes) to {parts[1]}")
                 continue
 
             print("Unknown command. Type /routes, /send, /sendfile, or /quit.")
@@ -748,12 +784,7 @@ async def _run_send_cli(args: argparse.Namespace) -> None:
     await client.start()
     try:
         if args.file:
-            fpath = Path(args.file).expanduser()
-            tracker = await client.send_bytes(
-                args.to,
-                fpath.read_bytes(),
-                content_type=f"application/octet-stream; name={fpath.name}",
-            )
+            tracker = await client.send_file(args.to, args.file)
         else:
             tracker = await client.send_text(args.to, args.message or "")
 

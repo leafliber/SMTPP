@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SMTPP v1.0 · 同图多视角叠加架构可视化台</title>
+  <style>
+    :root, [data-theme="dark"] {
+      --background: #0b101b;
+      --card: #131b2e;
+      --card-border: #22304d;
+      --border: #283859;
+      --foreground: #e6edf8;
+      --muted-foreground: #8fa1c2;
+      --code-foreground: #cbd9f4;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --secondary: #1d2b48;
+      --secondary-foreground: #dbeafe;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --chart-1: #38bdf8;
+      --chart-2: #34d399;
+      --chart-3: #fbbf24;
+      --chart-4: #c084fc;
+      --chart-5: #fb7185;
+    }
+
+    [data-theme="light"] {
+      --background: #f4f7fb;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --code-foreground: #1e293b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #dbeafe;
+      --secondary-foreground: #1e3a8a;
+      --success: #059669;
+      --warning: #d97706;
+      --chart-1: #0284c7;
+      --chart-2: #059669;
+      --chart-3: #d97706;
+      --chart-4: #9333ea;
+      --chart-5: #e11d48;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .header-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-ver {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+    }
+    h2 {
+      margin: 2px 0 0 0;
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .subtext {
+      margin: 4px 0 0 0;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      cursor: pointer;
+      font-size: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      padding: 6px 11px;
+      transition: all 0.16s ease;
+    }
+    button:hover {
+      filter: brightness(1.08);
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    .layer-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .layer-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .sim-bar {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .step-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+    }
+    .step-pill, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .step-banner {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--background);
+      border: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .svg-scroll {
+      overflow-x: auto;
+    }
+    .svg-inner {
+      min-width: 980px;
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 5fr 7fr;
+      gap: 14px;
+    }
+    @media (max-width: 920px) {
+      .inspector-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--card-border);
+      margin-bottom: 10px;
+    }
+    .point-list {
+      margin: 10px 0 0 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+    }
+    .point-list li {
+      display: flex;
+      gap: 7px;
+      align-items: flex-start;
+    }
+    pre {
+      margin: 0;
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--background);
+      border: 1px solid var(--card-border);
+      color: var(--code-foreground);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    @keyframes dashFlow { to { stroke-dashoffset: -28; } }
+    @keyframes dashReverse { to { stroke-dashoffset: 28; } }
+    @keyframes pulseHalo {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 0.92; }
+    }
+    .anim-flow { stroke-dasharray: 8 6; animation: dashFlow 1.1s linear infinite; }
+    .anim-flow-slow { stroke-dasharray: 10 8; animation: dashFlow 2.2s linear infinite; }
+    .anim-reverse { stroke-dasharray: 7 7; animation: dashReverse 1.5s linear infinite; }
+    .anim-pulse { animation: pulseHalo 2.4s ease-in-out infinite; }
+    .layer-group { transition: opacity 0.25s ease; }
+    .layer-hidden { opacity: 0; pointer-events: none; }
+    .node-clickable { cursor: pointer; transition: filter 0.18s ease; }
+    .node-clickable:hover { filter: brightness(1.1); }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Top Header -->
+    <div class="card header-bar">
+      <div>
+        <div class="title-row">
+          <span class="badge-ver">SMTPP · IMBP/2.0</span>
+          <h1>Slow Mail Transport Proxy Protocol · 同图多视角叠加架构视图 (45MB 附件版)</h1>
+        </div>
+        <p class="subtext">
+          基于单一共享邮箱草稿箱（IMAP Drafts）的跨隔离域慢通信代理协议。在同一架构拓扑图上自由叠加数据流、加密盲化、静态代号路由、慢通信状态机与协议帧解剖，点击任意组件可检视报文与源码模块。
+        </p>
+      </div>
+      <div class="btn-row">
+        <button id="preset-all">全视角叠加 (5/5)</button>
+        <button id="preset-data">数据流 + 状态机</button>
+        <button id="preset-sec">安全加密 + 路由隔离</button>
+        <button id="btn-theme">☀️ 切换浅色/深色</button>
+      </div>
+    </div>
+
+    <!-- Overlay Layer Switches & Step Simulator -->
+    <div class="card">
+      <div class="layer-strip">
+        <span style="font-size:12px;color:var(--muted-foreground);font-weight:600;white-space:nowrap;">叠加视角图层：</span>
+        <button data-layer="dataflow" class="layer-btn">
+          <span class="dot" style="background:var(--chart-1)"></span>1. 数据流与 60s 合并分片
+        </button>
+        <button data-layer="security" class="layer-btn">
+          <span class="dot" style="background:var(--chart-2)"></span>2. PSK 加密与盲化标题
+        </button>
+        <button data-layer="routing" class="layer-btn">
+          <span class="dot" style="background:var(--chart-3)"></span>3. 静态代号 ↔ IP 路由
+        </button>
+        <button data-layer="lifecycle" class="layer-btn">
+          <span class="dot" style="background:var(--chart-4)"></span>4. 慢通信回执与捎带 ARQ
+        </button>
+        <button data-layer="wire" class="layer-btn">
+          <span class="dot" style="background:var(--chart-5)"></span>5. 协议帧封装解剖
+        </button>
+      </div>
+
+      <div class="sim-bar">
+        <div class="btn-row">
+          <span style="color:var(--muted-foreground);font-weight:600;">慢通信时序推演：</span>
+          <button id="btn-play" class="btn-primary">▶ 自动轮播</button>
+          <div class="step-pills">
+            <button data-step="0" class="step-pill">全链路总览</button>
+            <button data-step="1" class="step-pill">T0 突发入队</button>
+            <button data-step="2" class="step-pill">T+60s 攒包写草稿</button>
+            <button data-step="3" class="step-pill">T+63s 盲化过滤拉取</button>
+            <button data-step="4" class="step-pill">T+64s 重组投递/暂存</button>
+            <button data-step="5" class="step-pill">T+120s 捎带回执闭环</button>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <span style="color:var(--muted-foreground);">BRAVO_AUDIT 状态：</span>
+          <button id="btn-offline-toggle" class="mono">● 在线直投 (ONLINE)</button>
+        </div>
+      </div>
+
+      <div class="step-banner">
+        <span id="step-title" style="font-weight:550;"></span>
+        <span id="step-badge" class="mono" style="color:var(--muted-foreground);"></span>
+      </div>
+    </div>
+
+    <!-- Unified Multi-Layer SVG Canvas -->
+    <div class="card svg-scroll">
+      <div class="svg-inner">
+        <svg id="topo-svg" viewBox="0 0 1140 575" style="width:100%;height:auto;user-select:none;">
+          <defs>
+            <marker id="arrow-c1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+            </marker>
+            <marker id="arrow-c3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-3)" />
+            </marker>
+            <marker id="arrow-c4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-4)" />
+            </marker>
+          </defs>
+
+          <!-- BASE ZONES -->
+          <g id="base-zones">
+            <rect x="14" y="106" width="448" height="332" rx="14" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="28" y="128" font-size="12" font-weight="600" fill="var(--muted-foreground)">NETWORK ZONE A (内网隔离域 A · 10.10.1.0/24)</text>
+
+            <line x1="478" y1="98" x2="478" y2="444" stroke="var(--border)" stroke-dasharray="4 4" stroke-width="1.5" />
+            <line x1="662" y1="98" x2="662" y2="444" stroke="var(--border)" stroke-dasharray="4 4" stroke-width="1.5" />
+
+            <rect x="488" y="106" width="164" height="332" rx="14" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="570" y="128" text-anchor="middle" font-size="12" font-weight="600" fill="var(--muted-foreground)">公共/共享邮件服务器</text>
+
+            <rect x="678" y="106" width="448" height="332" rx="14" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="692" y="128" font-size="12" font-weight="600" fill="var(--muted-foreground)">NETWORK ZONE B (内网隔离域 B · 10.20.2.0/24)</text>
+
+            <line x1="196" y1="198" x2="252" y2="225" stroke="var(--border)" stroke-width="2" />
+            <line x1="196" y1="336" x2="252" y2="305" stroke="var(--border)" stroke-width="2" />
+            <line x1="448" y1="268" x2="498" y2="268" stroke="var(--border)" stroke-width="2" />
+            <line x1="642" y1="268" x2="692" y2="268" stroke="var(--border)" stroke-width="2" />
+            <line x1="888" y1="225" x2="944" y2="198" stroke="var(--border)" stroke-width="2" />
+            <line x1="888" y1="305" x2="944" y2="336" stroke="var(--border)" stroke-width="2" />
+          </g>
+
+          <!-- LAYER 3: STATIC CODENAME <-> IP ROUTING -->
+          <g id="layer-routing" class="layer-group">
+            <path d="M 112 154 C 112 22, 1028 22, 1028 154" fill="none" stroke="var(--chart-3)" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#arrow-c3)" />
+            <rect x="382" y="12" width="376" height="28" rx="14" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+            <text x="570" y="30" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-3)">
+              逻辑单播寻址：ALPHA_OPS ──(dst="BRAVO_CORE")──▶ 隐藏两端真实 IP
+            </text>
+
+            <g class="node-clickable" data-inspect="routes_table">
+              <rect x="236" y="52" width="232" height="44" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+              <text x="248" y="70" font-size="12" font-weight="600" fill="var(--chart-3)">静态路由表 [[routes]] (Server A)</text>
+              <text x="248" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">10.10.1.11 ➔ ALPHA_OPS | BRAVO_* ➔ server_b</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="routes_table">
+              <rect x="672" y="52" width="232" height="44" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+              <text x="684" y="70" font-size="12" font-weight="600" fill="var(--chart-3)">静态路由表 [[routes]] (Server B)</text>
+              <text x="684" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">BRAVO_CORE ➔ 10.20.2.21 (仅本地可见)</text>
+            </g>
+          </g>
+
+          <!-- LAYER 2: SECURITY, PSK AEAD & BLINDED SUBJECT -->
+          <g id="layer-security" class="layer-group">
+            <rect x="22" y="140" width="222" height="284" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="5 4" class="anim-pulse" />
+            <text x="32" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🔒 WSS + Token + 源 IP 强校验</text>
+
+            <rect x="896" y="140" width="222" height="284" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="5 4" class="anim-pulse" />
+            <text x="906" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🔒 WSS + Token + 目的 IP 投递校验</text>
+
+            <rect x="493" y="140" width="154" height="288" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.8" />
+            <rect x="498" y="396" width="144" height="24" rx="6" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1" />
+            <text x="570" y="412" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-2)">🛡️ 邮件商零明文可见</text>
+
+            <g class="node-clickable" data-inspect="crypto_engine">
+              <rect x="372" y="136" width="146" height="24" rx="6" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.3" />
+              <text x="445" y="152" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-2)">PSK ➔ AEAD + AAD</text>
+            </g>
+            <g class="node-clickable" data-inspect="crypto_engine">
+              <rect x="622" y="136" width="146" height="24" rx="6" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.3" />
+              <text x="695" y="152" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-2)">HMAC 盲化标题过滤</text>
+            </g>
+          </g>
+
+          <!-- LAYER 1: DATA FLOW & 60s COALESCING -->
+          <g id="layer-dataflow" class="layer-group">
+            <path id="flow-a-ws1" d="M 196 195 L 250 222" fill="none" stroke="var(--chart-1)" stroke-width="2.8" class="anim-flow" marker-end="url(#arrow-c1)" />
+            <path id="flow-a-ws2" d="M 196 334 L 250 304" fill="none" stroke="var(--chart-1)" stroke-width="2.8" class="anim-flow" marker-end="url(#arrow-c1)" />
+
+            <path id="flow-a-imap" d="M 448 258 L 496 258" fill="none" stroke="var(--chart-1)" stroke-width="3.6" class="anim-flow-slow" marker-end="url(#arrow-c1)" />
+            <rect x="444" y="218" width="66" height="22" rx="5" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.2" />
+            <text x="477" y="233" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-1)">N合1 攒包</text>
+
+            <path id="flow-b-imap" d="M 644 258 L 690 258" fill="none" stroke="var(--chart-1)" stroke-width="3.6" class="anim-flow-slow" marker-end="url(#arrow-c1)" />
+            <rect x="630" y="218" width="66" height="22" rx="5" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.2" />
+            <text x="663" y="233" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-1)">60s 轮询</text>
+
+            <path id="flow-b-ws1" d="M 888 222 L 942 195" fill="none" stroke="var(--chart-1)" stroke-width="2.8" class="anim-flow" marker-end="url(#arrow-c1)" />
+            <path id="flow-b-ws2" d="M 888 304 L 942 334" fill="none" stroke="var(--chart-1)" stroke-width="2.8" class="anim-flow" marker-end="url(#arrow-c1)" />
+          </g>
+
+          <!-- BASE NODES -->
+          <g id="base-nodes">
+            <g class="node-clickable" data-inspect="client_alpha_ops">
+              <rect id="node-alpha-ops" x="30" y="156" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
+              <text x="44" y="178" font-size="13" font-weight="700" fill="var(--foreground)">ALPHA_OPS</text>
+              <text x="44" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.10.1.11</text>
+              <text x="44" y="214" font-size="12" fill="var(--muted-foreground)">Python 有状态客户端 A1</text>
+              <text x="44" y="230" font-size="12" font-family="monospace" fill="var(--chart-1)">SEND ➔ BRAVO_CORE</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="client_alpha_sensor">
+              <rect id="node-alpha-sensor" x="30" y="294" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
+              <text x="44" y="316" font-size="13" font-weight="700" fill="var(--foreground)">ALPHA_SENSOR</text>
+              <text x="44" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.10.1.12</text>
+              <text x="44" y="352" font-size="12" fill="var(--muted-foreground)">图片/大文件发送端 A2</text>
+              <text x="44" y="368" font-size="12" font-family="monospace" fill="var(--chart-1)">&lt;=45MiB MIME 附件直传</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="server_a">
+              <rect id="node-server-a" x="252" y="164" width="196" height="224" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2" />
+              <text x="266" y="187" font-size="13" font-weight="700" fill="var(--foreground)">Rust Server A (:9001)</text>
+              <text x="266" y="204" font-size="12" font-family="monospace" fill="var(--muted-foreground)">node_id = "server_a"</text>
+              <rect x="264" y="216" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="350" y="237" text-anchor="middle" font-size="12" fill="var(--foreground)">1. WS 鉴权 &amp; 源 IP 守卫</text>
+              <rect x="264" y="256" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="350" y="277" text-anchor="middle" font-size="12" fill="var(--foreground)">2. 45MB 附件打包/超限切片</text>
+              <rect x="264" y="296" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="350" y="317" text-anchor="middle" font-size="12" fill="var(--foreground)">3. ChaCha20 + 盲化标题</text>
+              <rect x="264" y="336" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="350" y="357" text-anchor="middle" font-size="12" fill="var(--foreground)">4. ARQ 待确认重传表</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="shared_drafts">
+              <rect id="node-drafts" x="498" y="164" width="144" height="224" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2" />
+              <text x="570" y="187" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">共享邮箱草稿箱</text>
+              <text x="570" y="204" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IMAPS :993 [Drafts]</text>
+              <rect x="508" y="218" width="124" height="44" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="570" y="236" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">📄 普通人工草稿</text>
+              <text x="570" y="253" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--success)">跳过 · 绝不误删</text>
+              <rect id="slot-smtpp-eml" x="508" y="272" width="124" height="58" rx="6" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.4" />
+              <text x="570" y="291" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">📎 bundle-*.bin</text>
+              <text x="570" y="307" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-1)">MIME 加密附件 &lt;=45M</text>
+              <text x="570" y="323" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--muted-foreground)">UID EXPUNGE 即焚</text>
+              <rect x="508" y="340" width="124" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="570" y="361" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">24h 僵尸草稿 GC</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="server_b">
+              <rect id="node-server-b" x="692" y="164" width="196" height="224" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2" />
+              <text x="706" y="187" font-size="13" font-weight="700" fill="var(--foreground)">Rust Server B (:9002)</text>
+              <text x="706" y="204" font-size="12" font-family="monospace" fill="var(--muted-foreground)">node_id = "server_b"</text>
+              <rect x="704" y="216" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="790" y="237" text-anchor="middle" font-size="12" fill="var(--foreground)">1. 增量 UID 邮件头扫描</text>
+              <rect x="704" y="256" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="790" y="277" text-anchor="middle" font-size="12" fill="var(--foreground)">2. AEAD 解密 &amp; 精准删信</text>
+              <rect x="704" y="296" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="790" y="317" text-anchor="middle" font-size="12" fill="var(--foreground)">3. 分片重组 &amp; 滑动去重</text>
+              <rect x="704" y="336" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
+              <text x="790" y="357" text-anchor="middle" font-size="12" fill="var(--foreground)">4. WS 推送 &amp; 离线暂存队列</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="client_bravo_core">
+              <rect id="node-bravo-core" x="944" y="156" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
+              <text x="958" y="178" font-size="13" font-weight="700" fill="var(--foreground)">BRAVO_CORE</text>
+              <text x="958" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.20.2.21</text>
+              <text x="958" y="214" font-size="12" fill="var(--muted-foreground)">Python 核心接收端 B1</text>
+              <text x="958" y="230" font-size="12" font-family="monospace" fill="var(--success)">● ONLINE · 自动 ACK</text>
+            </g>
+
+            <g class="node-clickable" data-inspect="client_bravo_audit">
+              <rect id="node-bravo-audit" x="944" y="294" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
+              <text x="958" y="316" font-size="13" font-weight="700" fill="var(--foreground)">BRAVO_AUDIT</text>
+              <text x="958" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.20.2.22</text>
+              <text x="958" y="352" font-size="12" fill="var(--muted-foreground)">审计归档客户端 B2</text>
+              <text id="svg-audit-status" x="958" y="368" font-size="12" font-family="monospace" fill="var(--success)">● ONLINE · 实时投递</text>
+            </g>
+          </g>
+
+          <!-- LAYER 5: WIRE PROTOCOL BADGES -->
+          <g id="layer-wire" class="layer-group">
+            <g class="node-clickable" data-inspect="ewsp_wire">
+              <rect x="176" y="252" width="72" height="30" rx="6" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.4" />
+              <text x="212" y="271" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">EWSP/1.0</text>
+            </g>
+            <g class="node-clickable" data-inspect="imbp_wire">
+              <rect x="448" y="286" width="244" height="28" rx="6" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.4" />
+              <text x="570" y="304" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">IMBP/2: MIME 附件 SM2\0 (&lt;=45M)</text>
+            </g>
+            <g class="node-clickable" data-inspect="ewsp_wire">
+              <rect x="892" y="252" width="72" height="30" rx="6" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.4" />
+              <text x="928" y="271" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">EWSP/1.0</text>
+            </g>
+          </g>
+
+          <!-- LAYER 4: SLOW-LINK LIFECYCLE & PIGGYBACKED ARQ -->
+          <g id="layer-lifecycle" class="layer-group">
+            <path d="M 1026 382 L 1026 476 L 790 476" fill="none" stroke="var(--chart-4)" stroke-width="2.2" class="anim-reverse" marker-end="url(#arrow-c4)" />
+            <path d="M 790 476 L 570 476 L 350 476" fill="none" stroke="var(--chart-4)" stroke-width="2.4" class="anim-reverse" marker-end="url(#arrow-c4)" />
+            <path d="M 350 476 L 112 476 L 112 382" fill="none" stroke="var(--chart-4)" stroke-width="2.2" class="anim-reverse" marker-end="url(#arrow-c4)" />
+
+            <rect x="836" y="462" width="166" height="28" rx="7" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="919" y="480" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-4)">1. 客户端 DELIVER_ACK</text>
+
+            <rect x="460" y="462" width="220" height="28" rx="7" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="570" y="480" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-4)">2. 顺风车捎带 BundleAck + 回执</text>
+
+            <rect x="138" y="462" width="186" height="28" rx="7" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="231" y="480" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-4)">3. 异步推送 STATUS 闭环</text>
+
+            <rect x="190" y="512" width="760" height="46" rx="10" fill="var(--card)" stroke="var(--card-border)" stroke-width="1.2" />
+            <text x="210" y="539" font-size="12" font-weight="600" fill="var(--muted-foreground)">发送端状态机：</text>
+
+            <rect id="st-queued" x="312" y="521" width="114" height="28" rx="6" fill="var(--background)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="369" y="539" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">① QUEUED</text>
+
+            <text x="438" y="539" font-size="12" fill="var(--muted-foreground)">➔</text>
+
+            <rect id="st-appended" x="456" y="521" width="124" height="28" rx="6" fill="var(--background)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="518" y="539" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">② APPENDED</text>
+
+            <text x="592" y="539" font-size="12" fill="var(--muted-foreground)">➔</text>
+
+            <rect id="st-acked" x="610" y="521" width="136" height="28" rx="6" fill="var(--background)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text x="678" y="539" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">③ PEER_ACKED</text>
+
+            <text x="758" y="539" font-size="12" fill="var(--muted-foreground)">➔</text>
+
+            <rect id="st-delivered" x="776" y="521" width="156" height="28" rx="6" fill="var(--background)" stroke="var(--chart-4)" stroke-width="1.3" />
+            <text id="st-delivered-text" x="854" y="539" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">④ DELIVERED</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Bottom Inspector Panels -->
+    <div class="inspector-grid">
+      <div class="card">
+        <div class="panel-head">
+          <div>
+            <span style="font-size:12px;color:var(--muted-foreground);">组件/链路深度检视（点击图中元素切换）</span>
+            <h2 id="insp-title">共享邮箱草稿箱总线 (IMBP/1.0)</h2>
+          </div>
+          <span id="insp-file" class="mono" style="font-size:12px;padding:3px 8px;border-radius:6px;background:var(--background);border:1px solid var(--border);">storage.rs</span>
+        </div>
+        <p id="insp-desc" class="subtext" style="line-height:1.6;"></p>
+        <ul id="insp-points" class="point-list"></ul>
+      </div>
+
+      <div class="card" style="min-width:0;">
+        <div class="panel-head">
+          <div>
+            <span style="font-size:12px;color:var(--muted-foreground);">实时协议报文解剖 (Wire Frame / RFC 5322 Draft)</span>
+            <h2 id="pkt-title">草稿箱纯文本 Base64 加密邮件 (.eml)</h2>
+          </div>
+          <div class="btn-row">
+            <button id="pkt-tab-raw" class="mono">线上密文/传输帧</button>
+            <button id="pkt-tab-dec" class="mono">解密内部结构</button>
+          </div>
+        </div>
+        <pre id="pkt-code"></pre>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const layers = {
+        dataflow: true,
+        security: true,
+        routing: true,
+        lifecycle: true,
+        wire: true
+      };
+
+      let currentStep = 0;
+      let auditOffline = false;
+      let playTimer = null;
+      let currentInspect = "shared_drafts";
+      let showDecrypted = false;
+
+      const stepMeta = [
+        {
+          title: "全链路总览：两侧客户端通过有状态 WSS 接入各自 Rust 服务端，跨网流量经 60s 合并加密写入同一邮箱草稿箱。",
+          badge: "周期: 60s + 0..5s Jitter | 单播模式",
+          nodes: [],
+          stage: 4
+        },
+        {
+          title: "Step 1 [T = 0s] 多客户端突发发送：ALPHA_OPS 与 ALPHA_SENSOR 并发提交消息，Server A 校验 Token 与源 IP 后切分分片并推入合并队列。",
+          badge: "EWSP: SEND ➔ STATUS(QUEUED)",
+          nodes: ["node-alpha-ops", "node-alpha-sensor", "node-server-a"],
+          stage: 1,
+          inspect: "ewsp_wire"
+        },
+        {
+          title: "Step 2 [T = 60s] 定时合并与 45MB 加密附件封装：Server A 将原始二进制载荷零双重膨胀拼入 SM2\\0 容器，作为 multipart/mixed 文件附件 APPEND 写入草稿箱。",
+          badge: "IMBP/2.0: MIME Attachment (<=45MiB) ➔ STATUS(APPENDED)",
+          nodes: ["node-server-a", "node-drafts", "slot-smtpp-eml"],
+          stage: 2,
+          inspect: "imbp_wire"
+        },
+        {
+          title: "Step 3 [T = 63s] 增量 UID 扫描与盲化过滤：Server B 仅拉取新增 UID 邮件头，重算 HMAC 命中 server_b（自动跳过普通人工草稿），拉取密文正文。",
+          badge: "IMAP: UID FETCH HEADER ➔ 命中拉取 BODY.PEEK[]",
+          nodes: ["node-drafts", "node-server-b"],
+          stage: 2,
+          inspect: "shared_drafts"
+        },
+        {
+          title: "Step 4 [T = 64s] 解密重组、UID EXPUNGE 删信与投递：Server B 验证 AAD 解密，执行 UID EXPUNGE 销毁草稿，重组大包后推送给在线客户端（离线则暂存队列）。",
+          badge: "IMAP: UID EXPUNGE | EWSP: DELIVER",
+          nodes: ["node-server-b", "node-bravo-core", "node-bravo-audit"],
+          stage: 3,
+          inspect: "server_b"
+        },
+        {
+          title: "Step 5 [T = 120s] 顺风车捎带回执闭环：客户端返回 DELIVER_ACK，Server B 在下一轮同步草稿中捎带 BundleAck 与 RECEIPT，源端收到 PEER_ACKED / DELIVERED。",
+          badge: "ARQ: Piggybacked BundleAck ➔ STATUS(DELIVERED)",
+          nodes: ["node-server-b", "node-drafts", "node-server-a", "node-alpha-ops"],
+          stage: 4,
+          inspect: "server_a"
+        }
+      ];
+
+      const inspectCatalog = {
+        shared_drafts: {
+          title: "共享邮箱草稿箱总线 (IMAPS Drafts Dead-Drop)",
+          file: "storage.rs / mail_worker.rs",
+          desc: "不发送任何 SMTP 邮件、不产生外部 MX 投递记录。两侧 Rust 服务端以单连接串行化访问同一账号草稿箱，依靠增量 UID 游标与盲化标题标签实现零干扰多发多收。",
+          points: [
+            "增量低开销轮询：基于 UIDVALIDITY + last_seen_uid 仅扫描新增草稿邮件头，避免重复下载大正文。",
+            "人工草稿零误伤：非 Draft-Memo-<16hex>-<16hex> 或 HMAC 不匹配的草稿直接跳过。",
+            "并发安全删信：优先使用 RFC 4315 UID EXPUNGE 按指定 UID 精准删除，配合 4096 容量去重窗口防重放。",
+            "僵尸草稿回收：每 15 个周期扫描超期（>24h）且属于已知对端 HMAC 的无人认领草稿自动清理。"
+          ],
+          pktTitle: "RFC 5322 multipart/mixed 二进制附件草稿 (.eml)",
+          raw: `From: shared-dead-drop@example.com
+To: shared-dead-drop@example.com
+Subject: Draft-Memo-7a1f9c2304b8e112-d4908e12aa3b7c01
+Date: Sun, 14 Dec 2026 02:15:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="smtpp-mime-9f8e7d6c5b4a3210"
+
+--smtpp-mime-9f8e7d6c5b4a3210
+Content-Type: text/plain; charset=utf-8
+
+Draft attachment synchronized.
+
+--smtpp-mime-9f8e7d6c5b4a3210
+Content-Type: application/octet-stream; name="bundle-550e8400.bin"
+Content-Disposition: attachment; filename="bundle-550e8400.bin"
+Content-Transfer-Encoding: base64
+
+U00yAAf9K2m8Qx7Lp0Vz4R1c9H3wYt6Bn5Jq8Kd2Wf4MPs7Xz9C1vR6N3bL8qT5m...
+--smtpp-mime-9f8e7d6c5b4a3210--`,
+          dec: `// 解密后的 SM2\\0 容器：[4B 大端 Manifest 长度] + [BundleManifest JSON] + [Raw Binary Blob]
+{
+  "v": 2,
+  "bundle_id": "550e8400-e29b-41d4-a716-446655440000",
+  "src_node": "server_a",
+  "dst_node": "server_b",
+  "acks": [{ "bundle_id": "2c91a410-91b0-40e2-8f2c-987654321000" }],
+  "frames": [
+    {
+      "kind": "DATA",
+      "msg_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "src_codename": "ALPHA_SENSOR",
+      "dst_codename": "BRAVO_CORE",
+      "frag_idx": 0,
+      "frag_total": 1,
+      "content_type": "image/png; name=satellite_hd.png",
+      "payload_offset": 0,
+      "payload_len": 18874368
+    }
+  ]
+}
+// + Trailing 18,874,368 Bytes Raw PNG Binary (零内层 Base64 膨胀!)`
+        },
+        crypto_engine: {
+          title: "PSK 双子密钥派生与 ChaCha20-Poly1305 盲化加密",
+          file: "crypto.rs",
+          desc: "邮件服务商后台可明文读取草稿箱，因此 SMTPP 在应用层对路由元数据与业务载荷执行全量认证加密，并将邮件标题与密文通过 AAD 强绑定。",
+          points: [
+            "密钥域分离：enc_key = HMAC-SHA256(PSK, 'SMTPP-v1-AEAD-KEY')，route_key = HMAC-SHA256(PSK, 'SMTPP-v1-ROUTE-KEY')。",
+            "盲化标题标签：tag = HMAC-SHA256(route_key, nonce_8B || ':' || dst_node)[0..8]，每封草稿随机盐不同，隐藏通信拓扑。",
+            "防标题篡改攻击：33 字节 Subject 令牌作为 ChaCha20-Poly1305 的 AAD 输入，替换标题会导致解密认证直接拒绝。"
+          ],
+          pktTitle: "二进制加密包结构 (Base64 解码后)",
+          raw: `Offset  Length    Field               Value / Description
+------  --------  ------------------  ----------------------------------------------
+0x0000  4 Bytes   Wire Magic          53 4D 31 00 ("SM1\\0")
+0x0004  12 Bytes  AEAD Nonce          96-bit CSPRNG random nonce
+0x0010  N Bytes   Ciphertext          ChaCha20-encrypted UTF-8 MailBundle JSON
+0x0010+ 16 Bytes  Poly1305 Auth Tag   Authenticates Ciphertext + AAD("7a1f...7c01")`,
+          dec: `// Subject 盲化校验伪代码 (O(1) 仅需邮件头):
+route_nonce = hex_decode(subject_token[0..16])
+claimed_tag = hex_decode(subject_token[17..33])
+expected    = HMAC_SHA256(route_key, route_nonce || ":" || local_node_id)[0..8]
+if constant_time_eq(claimed_tag, expected):
+    fetch_body_and_aead_decrypt(aad = subject_token)`
+        },
+        routes_table: {
+          title: "手动静态目的地代号与 IP 路由表",
+          file: "config.rs / server_a.toml",
+          desc: "两端 Rust 服务端各自加载静态 [[routes]] 配置表。代号既是应用层寻址唯一标识，也是接入侧源 IP 白名单绑定凭据。",
+          points: [
+            "源身份防伪造：客户端连入 Server A 声明 ALPHA_OPS 时，强制校验 TCP peer_ip == 10.10.1.11 且 owner_node == 'server_a'。",
+            "拓扑完全隔离：ROUTES 查询响应与跨网 MailBundle 中仅含逻辑代号（如 BRAVO_CORE），绝不包含对端内网 IP。",
+            "同侧短路优化：若目的代号同样归属本服务端节点，直接走内存队列投递，无需消耗 60s 邮件周期。"
+          ],
+          pktTitle: "静态路由表配置片段 (TOML)",
+          raw: `[[routes]]
+codename    = "ALPHA_OPS"
+owner_node  = "server_a"
+client_ip   = "10.10.1.11"
+description = "Zone A 运维控制终端"
+
+[[routes]]
+codename    = "BRAVO_CORE"
+owner_node  = "server_b"
+client_ip   = "10.20.2.21"
+description = "Zone B 核心业务节点"`,
+          dec: `// 客户端调用 ROUTES 时收到的脱敏视图（无任何 IP 字段）：
+{
+  "type": "ROUTES_RESP",
+  "destinations": [
+    { "codename": "ALPHA_SENSOR", "local": true,  "description": "Zone A 数据采集客户端" },
+    { "codename": "BRAVO_CORE",   "local": false, "description": "Zone B 核心业务节点" },
+    { "codename": "BRAVO_AUDIT",  "local": false, "description": "Zone B 审计归档节点" }
+  ]
+}`
+        },
+        server_a: {
+          title: "Rust Server A — 接入鉴权、60s 合并攒包与 ARQ 重传",
+          file: "router.rs / ws_server.rs",
+          desc: "承担 Zone A 客户端长连接管理、流量整形与协议转换。将高频短消息攒包合并，将超大载荷自动切片，并追踪每封草稿的对端确认状态。",
+          points: [
+            "60s 攒包抑制风控：周期内所有客户端发往 server_b 的帧合并进单封草稿（单包上限 4MiB，超限自动拆多封）。",
+            "大包自动分片：超过 max_fragment_bytes (512KiB) 的载荷自动拆分为多个共享 msg_id 的 DATA 帧。",
+            "ARQ 超时重传：非纯 ACK 草稿记录在 in_flight_bundles 中，若 180s (3 周期) 未收到捎带 BundleAck 自动重传（最多 3 次）。"
+          ],
+          pktTitle: "异步生命周期状态推送 (Server A -> 发送客户端)",
+          raw: `{"type":"STATUS","msg_id":"9b1deb4d-...","client_req_id":"req-01","dst_codename":"BRAVO_CORE","status":"QUEUED","detail":"Queued for peer node 'server_b' (1 fragment(s), next sync <= 60s)","ts_ms":1797212352010}
+{"type":"STATUS","msg_id":"9b1deb4d-...","client_req_id":"req-01","dst_codename":"BRAVO_CORE","status":"APPENDED","detail":"Encrypted bundle written to IMAP Drafts","ts_ms":1797212400250}
+{"type":"STATUS","msg_id":"9b1deb4d-...","client_req_id":"req-01","dst_codename":"BRAVO_CORE","status":"PEER_ACKED","detail":"Remote server 'server_b' fetched and acknowledged draft","ts_ms":1797212462100}
+{"type":"STATUS","msg_id":"9b1deb4d-...","client_req_id":"req-01","dst_codename":"BRAVO_CORE","status":"DELIVERED","detail":"Delivered and acknowledged by 'BRAVO_CORE'","ts_ms":1797212462105}`,
+          dec: `// RouterCore 内部核心状态结构 (router.rs):
+sessions:          HashMap<Codename, LiveWsSession>
+delivery_queues:   HashMap<Codename, VecDeque<PendingLocalDelivery>>
+peer_outboxes:     HashMap<NodeId, PeerOutbox { acks, frames }>
+in_flight_bundles: HashMap<BundleId, InFlightBundle { retries, last_sent_at }>
+reassembly_pool:   HashMap<MsgId, BTreeMap<FragIdx, Vec<u8>>>`
+        },
+        server_b: {
+          title: "Rust Server B — 盲化拾取、分片重组与离线暂存投递",
+          file: "router.rs / mail_worker.rs",
+          desc: "定时轮询共享草稿箱，拾取发往 server_b 的加密包，完成分片重组后投递给目标客户端；若目标客户端断线则安全保存在离线队列中。",
+          points: [
+            "分片重组池：按 (msg_id, frag_idx) 在内存 BTreeMap 中集齐全部 frag_total 分片后一次性合并投递（600s 超时清理残片）。",
+            "至少一次客户端投递：消息保留在 delivery_queues 直至收到客户端 DELIVER_ACK，断线重连后在 AUTH_OK 阶段立即补推。",
+            "顺风车捎带回执：BundleAck 与客户端 DELIVERED 回执自动塞入下一封发往 server_a 的草稿，不浪费额外 IMAP 写配额。"
+          ],
+          pktTitle: "目标投递与客户端签收帧 (Server B <-> Python Client)",
+          raw: `// Server B -> BRAVO_CORE:
+{
+  "type": "DELIVER",
+  "msg_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "src_codename": "ALPHA_OPS",
+  "dst_codename": "BRAVO_CORE",
+  "content_type": "text/plain; charset=utf-8",
+  "payload_b64": "SGVsbG8gQlJBVk9fQ09SRSE=",
+  "sent_at_ms": 1797212352000,
+  "delivered_at_ms": 1797212403400
+}
+
+// BRAVO_CORE -> Server B:
+{ "type": "DELIVER_ACK", "msg_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d" }`,
+          dec: `Decoded Payload (UTF-8):
+"Hello BRAVO_CORE!"
+Transit Latency: 51.4s (across 60s slow-mail polling interval)`
+        },
+        ewsp_wire: {
+          title: "外部通信协议 EWSP/1.0 (Stateful WSS/WS)",
+          file: "protocol.rs / smtpp_client.py",
+          desc: "运行在 Python 客户端与本地侧 Rust 服务端之间的有状态双工长连接协议，包含握手鉴权、二进制安全 Base64 载荷发送、异步状态通知与心跳保活。",
+          points: [
+            "10 秒握手时限：连接建立后须先完成 AUTH 校验（常量时间 Token 比对 + 静态 IP 绑定），未鉴权发业务帧立即断开。",
+            "长周期 NAT 保活：客户端每 25s 自动发送应用层 PING/PONG，防止防火墙在 60s+ 等待期切断空闲连接。",
+            "零依赖 Python 实现：smtpp_client.py 内置标准库 asyncio + ssl RFC 6455 传输层，开箱支持 ws:// 与 wss://。"
+          ],
+          pktTitle: "EWSP/1.0 握手与发送帧序列",
+          raw: `// 1. Client -> Server AUTH:
+{ "type": "AUTH", "version": 1, "codename": "ALPHA_OPS", "token": "***" }
+
+// 2. Server -> Client AUTH_OK:
+{ "type": "AUTH_OK", "codename": "ALPHA_OPS", "node_id": "server_a", "poll_interval_secs": 60, "pending_offline_count": 0, "destinations": [...] }
+
+// 3. Client -> Server SEND:
+{ "type": "SEND", "client_req_id": "req-01", "dst_codename": "BRAVO_CORE", "content_type": "text/plain", "payload_b64": "SGVsbG8gQlJBVk9fQ09SRSE=" }`,
+          dec: `OutboundTracker.wait_for_stage("DELIVERED") 支持按阶段异步等待：
+QUEUED (rank 1) -> APPENDED / QUEUED_OFFLINE (rank 2) -> PEER_ACKED (rank 3) -> DELIVERED (rank 4)`
+        },
+        imbp_wire: {
+          title: "内部邮件总线协议 IMBP/2.0 (45MB Binary MIME Attachment)",
+          file: "protocol.rs / crypto.rs",
+          desc: "升级采用标准 multipart/mixed 文件附件传输大文件与图片（默认单附件上限 45 MiB），内层采用紧凑二进制清单 + 原始字节拼接，彻底消除双重 Base64 膨胀。",
+          points: [
+            "零双重 Base64：原始图片/文件字节直接拼入 AEAD 明文尾部，仅在外层 MIME 附件做唯一一次 Base64（节省约 25% 邮箱配额与带宽）。",
+            "45MB 默认单附件预算：44MiB 以内图片/压缩包单封草稿一次传完；超 45MiB 超大文件自动跨多封附件切片并在对端无损重组。"
+          ],
+          pktTitle: "IMBP/2.0 二进制附件加密布局 (SM2\\0 <= 45 MiB)",
+          raw: `Attachment File: bundle-8e71c200.bin (<= 47,185,920 Bytes / 45 MiB)
++------------+-------------+----------------------------------------------------+
+| 4B Magic   | 12B Nonce   | ChaCha20-Poly1305 Ciphertext + 16B Auth Tag        |
+| "SM2\\x00"  | CSPRNG      | Encrypts: [4B BE HdrLen][Manifest JSON][Raw Bytes] |
++------------+-------------+----------------------------------------------------+`,
+          dec: `Manifest Header (UTF-8 JSON, ~320 Bytes):
+  frames[0]: image/png; name=diagram.png  | offset=0,        len=4,194,304
+  frames[1]: image/jpeg; name=photo.jpg   | offset=4194304,  len=8,388,608
+  frames[2]: text/plain                   | offset=12582912, len=64
+Raw Binary Blob: 12,582,976 Bytes contiguous raw bytes`
+        },
+        client_alpha_ops: {
+          title: "Python 客户端 ALPHA_OPS (10.10.1.11)",
+          file: "smtpp_client.py",
+          desc: "Zone A 运维控制终端，支持交互式 REPL (/routes, /send, /sendfile) 与异步 SDK 调用，实时接收四阶段慢通信送达回执。",
+          points: [
+            "绑定静态 IP 10.10.1.11，归属 server_a。",
+            "支持并发向 BRAVO_CORE、BRAVO_AUDIT 或同侧 ALPHA_SENSOR 发送单播消息。"
+          ],
+          pktTitle: "Python SDK 发送调用示例",
+          raw: `client = SmtppClient("wss://10.10.1.1:9001", token="...", codename="ALPHA_OPS")
+await client.start()
+tracker = await client.send_text("BRAVO_CORE", "Query cluster status")
+event = await tracker.wait_for_stage("DELIVERED", timeout=240.0)`,
+          dec: `StatusEvent(msg_id='9b1deb4d-...', status='DELIVERED', detail="Delivered and acknowledged by 'BRAVO_CORE'")`
+        },
+        client_alpha_sensor: {
+          title: "Python 客户端 ALPHA_SENSOR (10.10.1.12)",
+          file: "smtpp_client.py / demo_multi_client.py",
+          desc: "Zone A 采集终端，演示与 ALPHA_OPS 同周期并发发送大体积二进制文件，由 Server A 自动切分 512KiB 分片并合并进同一封草稿。",
+          points: [
+            "二进制安全：任意文件字节流经 Base64 装入 SEND 帧，对端重组后字节级 100% 一致。",
+            "断线自动重连：指数退避重连并在连接恢复后自动重做 AUTH 握手。"
+          ],
+          pktTitle: "大文件发送 CLI 命令",
+          raw: `python3 smtpp-client/smtpp_client.py \\
+  --url wss://10.10.1.1:9001 --token "$TOKEN_A" --codename ALPHA_SENSOR \\
+  send --to BRAVO_CORE --file ./telemetry_dump.tar.gz --wait-stage PEER_ACKED`,
+          dec: `File 'telemetry_dump.tar.gz' (1.8 MiB) -> Automatically split into 4 DATA fragments -> Reassembled on Server B.`
+        },
+        client_bravo_core: {
+          title: "Python 客户端 BRAVO_CORE (10.20.2.21)",
+          file: "smtpp_client.py",
+          desc: "Zone B 常驻在线接收/双向通信节点，收到 DELIVER 帧触发业务回调后自动回传 DELIVER_ACK。",
+          points: [
+            "双向对等：同样可随时发起反向 SEND 发往 ALPHA_OPS，回程草稿顺带捎带确认帧。",
+            "幂等保障：服务端与客户端层双重确认机制确保网络抖动不丢包、不重投。"
+          ],
+          pktTitle: "监听守护模式 CLI 命令",
+          raw: `python3 smtpp-client/smtpp_client.py \\
+  --url wss://10.20.2.1:9002 --token "$TOKEN_B" --codename BRAVO_CORE \\
+  listen --save-dir ./inbox_files`,
+          dec: `[DELIVER] ALPHA_OPS -> BRAVO_CORE | transit=48.2s | saved=./inbox_files/ALPHA_OPS_9b1deb4d.bin`
+        },
+        client_bravo_audit: {
+          title: "Python 客户端 BRAVO_AUDIT (在线/离线暂存演示节点)",
+          file: "router.rs / smtpp_client.py",
+          desc: "点击上方「BRAVO_AUDIT 状态」按钮可切换该节点在线/离线状态，观察 Server B 的离线暂存队列（offline_queue_limit = 256）与重连补推行为。",
+          points: [
+            "离线期间：Server B 仍正常从草稿箱取信并删除草稿（防止阻塞邮箱），将消息暂存内存队列并向源端回传 QUEUED_OFFLINE 状态。",
+            "重连瞬间：BRAVO_AUDIT 完成 AUTH 握手后，Server B 立即按 FIFO 顺序补推积压消息。"
+          ],
+          pktTitle: "离线重连握手响应 (pending_offline_count > 0)",
+          raw: `{
+  "type": "AUTH_OK",
+  "codename": "BRAVO_AUDIT",
+  "node_id": "server_b",
+  "poll_interval_secs": 60,
+  "pending_offline_count": 3,
+  "destinations": [...]
+}`,
+          dec: `// 紧随 AUTH_OK 之后立即按序下发 3 条积压 DELIVER 帧，收到 DELIVER_ACK 后逐条移出队列并回传 DELIVERED 回执。`
+        }
+      };
+
+      function renderLayers() {
+        Object.keys(layers).forEach((key) => {
+          const g = document.getElementById("layer-" + key);
+          if (g) g.classList.toggle("layer-hidden", !layers[key]);
+        });
+
+        document.querySelectorAll(".layer-btn").forEach((btn) => {
+          const key = btn.getAttribute("data-layer");
+          const active = layers[key];
+          btn.style.background = active ? "var(--secondary)" : "var(--background)";
+          btn.style.borderColor = active ? "var(--primary)" : "var(--border)";
+          btn.style.color = active ? "var(--foreground)" : "var(--muted-foreground)";
+          btn.style.opacity = active ? "1" : "0.65";
+        });
+
+        const activeCount = Object.values(layers).filter(Boolean).length;
+        document.getElementById("preset-all").textContent = `全视角叠加 (${activeCount}/5)`;
+      }
+
+      function renderStep() {
+        const meta = stepMeta[currentStep];
+        document.getElementById("step-title").textContent = meta.title;
+        document.getElementById("step-badge").textContent = meta.badge;
+
+        document.querySelectorAll(".step-pill").forEach((pill) => {
+          const s = Number(pill.getAttribute("data-step"));
+          if (s === currentStep) {
+            pill.style.background = "var(--primary)";
+            pill.style.color = "var(--primary-foreground)";
+            pill.style.borderColor = "var(--primary)";
+          } else {
+            pill.style.background = "var(--background)";
+            pill.style.color = "var(--foreground)";
+            pill.style.borderColor = "var(--border)";
+          }
+        });
+
+        const allNodes = [
+          "node-alpha-ops", "node-alpha-sensor", "node-server-a",
+          "node-drafts", "slot-smtpp-eml", "node-server-b",
+          "node-bravo-core", "node-bravo-audit"
+        ];
+        allNodes.forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          if (currentStep === 0) {
+            el.style.opacity = "1";
+            el.setAttribute("stroke-width", id.includes("server") || id === "node-drafts" ? "2" : "1.8");
+          } else if (meta.nodes.includes(id)) {
+            el.style.opacity = "1";
+            el.setAttribute("stroke-width", "3");
+          } else {
+            el.style.opacity = "0.42";
+            el.setAttribute("stroke-width", "1.5");
+          }
+        });
+
+        const stages = ["st-queued", "st-appended", "st-acked", "st-delivered"];
+        stages.forEach((sid, idx) => {
+          const box = document.getElementById(sid);
+          if (!box) return;
+          const reached = idx + 1 <= meta.stage;
+          box.setAttribute("fill", reached ? "var(--secondary)" : "var(--background)");
+          box.setAttribute("stroke-width", idx + 1 === meta.stage && currentStep !== 0 ? "2.4" : "1.3");
+        });
+
+        if (meta.inspect) {
+          currentInspect = meta.inspect;
+          renderInspector();
+        }
+      }
+
+      function renderOfflineState() {
+        const btn = document.getElementById("btn-offline-toggle");
+        const svgTxt = document.getElementById("svg-audit-status");
+        const flowWs2 = document.getElementById("flow-b-ws2");
+        const stDelivTxt = document.getElementById("st-delivered-text");
+
+        if (auditOffline) {
+          btn.textContent = "⏸ 离线暂存中 (OFFLINE)";
+          btn.style.borderColor = "var(--warning)";
+          btn.style.color = "var(--warning)";
+          svgTxt.textContent = "⏸ OFFLINE · 队列暂存中";
+          svgTxt.setAttribute("fill", "var(--warning)");
+          flowWs2.style.opacity = "0.2";
+          stDelivTxt.textContent = "④ QUEUED_OFFLINE";
+        } else {
+          btn.textContent = "● 在线直投 (ONLINE)";
+          btn.style.borderColor = "var(--success)";
+          btn.style.color = "var(--success)";
+          svgTxt.textContent = "● ONLINE · 实时投递";
+          svgTxt.setAttribute("fill", "var(--success)");
+          flowWs2.style.opacity = "1";
+          stDelivTxt.textContent = "④ DELIVERED";
+        }
+      }
+
+      function renderInspector() {
+        const info = inspectCatalog[currentInspect] || inspectCatalog.shared_drafts;
+        document.getElementById("insp-title").textContent = info.title;
+        document.getElementById("insp-file").textContent = info.file;
+        document.getElementById("insp-desc").textContent = info.desc;
+
+        const ul = document.getElementById("insp-points");
+        ul.innerHTML = "";
+        info.points.forEach((pt) => {
+          const li = document.createElement("li");
+          li.innerHTML = `<span style="color:var(--primary);font-weight:700;">•</span><span>${pt}</span>`;
+          ul.appendChild(li);
+        });
+
+        document.getElementById("pkt-title").textContent = info.pktTitle;
+        document.getElementById("pkt-code").textContent = showDecrypted ? info.dec : info.raw;
+
+        const tabRaw = document.getElementById("pkt-tab-raw");
+        const tabDec = document.getElementById("pkt-tab-dec");
+        if (!showDecrypted) {
+          tabRaw.style.background = "var(--primary)";
+          tabRaw.style.color = "var(--primary-foreground)";
+          tabDec.style.background = "var(--background)";
+          tabDec.style.color = "var(--foreground)";
+        } else {
+          tabDec.style.background = "var(--primary)";
+          tabDec.style.color = "var(--primary-foreground)";
+          tabRaw.style.background = "var(--background)";
+          tabRaw.style.color = "var(--foreground)";
+        }
+      }
+
+      document.querySelectorAll(".layer-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const k = btn.getAttribute("data-layer");
+          layers[k] = !layers[k];
+          renderLayers();
+        });
+      });
+
+      document.getElementById("preset-all").addEventListener("click", () => {
+        const allOn = Object.values(layers).every(Boolean);
+        Object.keys(layers).forEach((k) => { layers[k] = !allOn ? true : (k === "dataflow"); });
+        renderLayers();
+      });
+
+      document.getElementById("preset-data").addEventListener("click", () => {
+        layers.dataflow = true;
+        layers.lifecycle = true;
+        layers.security = false;
+        layers.routing = false;
+        layers.wire = false;
+        renderLayers();
+      });
+
+      document.getElementById("preset-sec").addEventListener("click", () => {
+        layers.dataflow = false;
+        layers.lifecycle = false;
+        layers.security = true;
+        layers.routing = true;
+        layers.wire = true;
+        renderLayers();
+      });
+
+      document.getElementById("btn-theme").addEventListener("click", () => {
+        const root = document.documentElement;
+        const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+      });
+
+      document.querySelectorAll(".step-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+          stopAutoPlay();
+          currentStep = Number(pill.getAttribute("data-step"));
+          renderStep();
+        });
+      });
+
+      function stopAutoPlay() {
+        if (playTimer) {
+          clearInterval(playTimer);
+          playTimer = null;
+          document.getElementById("btn-play").textContent = "▶ 自动轮播";
+        }
+      }
+
+      document.getElementById("btn-play").addEventListener("click", () => {
+        if (playTimer) {
+          stopAutoPlay();
+        } else {
+          if (currentStep === 0) currentStep = 1;
+          renderStep();
+          document.getElementById("btn-play").textContent = "⏸ 暂停轮播";
+          playTimer = setInterval(() => {
+            currentStep = currentStep >= 5 ? 1 : currentStep + 1;
+            renderStep();
+          }, 2600);
+        }
+      });
+
+      document.getElementById("btn-offline-toggle").addEventListener("click", () => {
+        auditOffline = !auditOffline;
+        currentInspect = "client_bravo_audit";
+        renderOfflineState();
+        renderInspector();
+      });
+
+      document.querySelectorAll(".node-clickable").forEach((el) => {
+        el.addEventListener("click", () => {
+          const key = el.getAttribute("data-inspect");
+          if (key && inspectCatalog[key]) {
+            currentInspect = key;
+            renderInspector();
+          }
+        });
+      });
+
+      document.getElementById("pkt-tab-raw").addEventListener("click", () => {
+        showDecrypted = false;
+        renderInspector();
+      });
+      document.getElementById("pkt-tab-dec").addEventListener("click", () => {
+        showDecrypted = true;
+        renderInspector();
+      });
+
+      renderLayers();
+      renderOfflineState();
+      renderStep();
+      renderInspector();
+    })();
+  </script>
+</body>
+</html>

@@ -12,7 +12,7 @@
 | :--- | :--- |
 | **业务路由模型** | **客户端消息总线（单播）**：收发双方均为连接至各自侧 Rust 服务端的有状态 WebSocket 客户端；服务端依据手动配置的**静态代号 ↔ IP 路由表**完成源身份校验与跨节点寻址 |
 | **采样与攒包周期** | 初次/默认草稿箱同步周期为 **`60s`**（支持配置随机抖动 `0..J` 秒防并发撞车），周期内发往同一对端节点的多条消息与回执**合并打包（Coalescing）**为一封草稿 |
-| **草稿封装格式** | 标准 RFC 5322 纯文本邮件（`text/plain; charset=utf-8`），正文采用带 ASCII Armor 边界的 **76 列换行标准 Base64**，不依赖易被邮件商剥离的自定义 `X-*` Header |
+| **草稿封装格式** | 标准 RFC 5322 多段邮件（`multipart/mixed`），采用 **二进制文件附件（`Content-Disposition: attachment`，默认单附件上限 `45 MiB`）** 承载紧凑二进制包 `SM2\0`，彻底消除双重 Base64 膨胀（体积节省约 25%） |
 | **加密与路由隐私** | 基于 256-bit 预共享主密钥（PSK）派生双子密钥：正文采用 **`ChaCha20-Poly1305` (AEAD)** 认证加密；邮件 `Subject` 采用 **`HMAC-SHA256` 盲化目标节点标签**，并作为 AEAD 的 `AAD` 绑定防篡改 |
 | **IMAP 并发优化** | 基于 `UIDVALIDITY` + `last_seen_uid` 增量扫描，先仅拉取邮件头校验 `Subject` 盲化标签，命中本节点才拉取正文；消费后优先通过 `UID EXPUNGE`（RFC 4315）精准删除并配合滑动去重窗口保证幂等 |
 | **慢通信可靠性** | 支持大载荷自动分片重组、顺风车捎带确认（Piggybacked ACK）与超时重传、目标客户端断线暂存队列（Offline Queue）、僵尸草稿 TTL 自动清理及全生命周期异步状态推送 |
@@ -38,8 +38,8 @@
                                  v                   |
                        +---------------------------------------+
                        |     Shared Mailbox: [Drafts] Bus      |
-                       |   Internal Protocol (IMBP/1.0)        |
-                       |   AEAD Encrypted Base64 Plaintext     |
+                       |   Internal Protocol (IMBP/2.0)        |
+                       |   AEAD Binary Attachment (<= 45 MiB)  |
                        +---------------------------------------+
 ```
 
@@ -71,9 +71,9 @@
 
 ---
 
-## 4. 内部通信协议规范（IMBP/1.0 — Internal Mail-Bus Protocol）
+## 4. 内部通信协议规范（IMBP/2.0 — Internal Mail-Bus Protocol）
 
-IMBP/1.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行加密写入、盲化检索、可靠确认与垃圾清理。
+IMBP/2.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行**加密二进制附件写入**、盲化检索、大文件分片重组、可靠确认与垃圾清理。
 
 ### 4.1 密钥派生方案（Key Derivation）
 
@@ -106,13 +106,22 @@ IMBP/1.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行加密�
   - 若与 `<tag_hex>` 一致：**命中本节点**，继续拉取邮件正文并解密消费；
   - 若不一致：检查是否为已知 `peer_nodes` 的合法标签且邮件时间已超过 `draft_ttl_secs`（默认 `86400s`），若是则作为超期僵尸草稿执行安全清理，否则忽略并记录该 `UID` 已扫描。
 
-### 4.3 合并打包载荷结构（Bundle Plaintext Schema）
+### 4.3 零双重膨胀的紧凑二进制内层容器（Manifest + Raw Binary Blob）
 
-加密前的内部包为 UTF-8 编码的紧凑 JSON 对象（`Bundle`），单封草稿可同时携带多条业务分片帧、送达回执帧以及对端草稿包的捎带 ACK：
+为支持图片、压缩包、音视频等大文件高效传输并彻底消除 JSON 内嵌 Base64 带来的双重膨胀（由 `1.78x` 降至标准邮件单次附件极限 `1.33x`），加密前的明文采用 **`[4字节大端清单长度] + [UTF-8 JSON 清单头] + [原始二进制载荷拼接区]`** 布局：
+
+```text
++---------------------------+----------------------------------+------------------------------------+
+| Manifest Length (4 Bytes) | BundleManifest JSON (H Bytes)    | Raw Binary Payload Blob (P Bytes)  |
+| u32 Big-Endian            | UTF-8 元数据清单（仅记录偏移与长度）| 多条消息/大文件分片的原始字节直接拼接 |
++---------------------------+----------------------------------+------------------------------------+
+```
+
+其中 `BundleManifest` JSON 结构如下（不含任何 Base64 载荷字符串，解析开销恒定在百字节级）：
 
 ```json
 {
-  "v": 1,
+  "v": 2,
   "bundle_id": "550e8400-e29b-41d4-a716-446655440000",
   "src_node": "server_a",
   "dst_node": "server_b",
@@ -131,8 +140,9 @@ IMBP/1.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行加密�
       "dst_codename": "BRAVO_CORE",
       "frag_idx": 0,
       "frag_total": 1,
-      "content_type": "text/plain",
-      "payload_b64": "SGVsbG8gQlJBVk9fQ09SRSE=",
+      "content_type": "image/png; name=topology.png",
+      "payload_offset": 0,
+      "payload_len": 15728640,
       "sent_at_ms": 1796979985000
     },
     {
@@ -148,21 +158,21 @@ IMBP/1.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行加密�
 }
 ```
 
-### 4.4 AEAD 二进制密文帧与纯文本 Base64 草稿格式
+### 4.4 AEAD 二进制附件布局与 RFC 5322 `multipart/mixed` 草稿格式
 
-1. **二进制加密包布局（Before Base64）**：
+1. **二进制加密附件文件布局（`bundle-<short_id>.bin`，默认上限 `45 MiB = 47,185,920 Bytes`）**：
    ```text
-   +------------------+-------------------+------------------------------------------+
-   | Magic (4 Bytes)  | Nonce (12 Bytes)  | Ciphertext + Poly1305 Tag (N + 16 Bytes) |
-   | "SM1\x00"        | Random 96-bit     | ChaCha20-Poly1305(enc_key, Nonce, AAD)   |
-   +------------------+-------------------+------------------------------------------+
+   +------------------+-------------------+------------------------------------------------+
+   | Magic (4 Bytes)  | Nonce (12 Bytes)  | Ciphertext + Poly1305 Tag (4 + H + P + 16 B)   |
+   | "SM2\x00"        | Random 96-bit     | ChaCha20-Poly1305(enc_key, Nonce, Plain, AAD)  |
+   +------------------+-------------------+------------------------------------------------+
    ```
-   - `Magic`: 固定 `0x53 0x4D 0x31 0x00` (`"SM1\0"`)，标识协议主版本 1。
+   - `Magic`: 固定 `0x53 0x4D 0x32 0x00` (`"SM2\0"`)，标识 IMBP/2.0 二进制附件容器。
    - `Nonce`: 12 字节密码学随机一次性数。
-   - `AAD` (Additional Authenticated Data): 取 `Subject` 中的 33 字节 ASCII 字符串 `<nonce_hex>-<tag_hex>`，将邮件标题路由标签与密文强绑定，阻止重放或标题替换攻击。
+   - `AAD` (Additional Authenticated Data): 取 `Subject` 中的 33 字节 ASCII 字符串 `<nonce_hex>-<tag_hex>`，将邮件标题路由标签与加密附件强绑定，阻止标题替换或重放攻击。
 
-2. **RFC 5322 纯文本草稿格式**：
-   将上述二进制包做标准 Base64 编码，按每行 76 字符使用 `\r\n` 折行，包裹在 ASCII Armor 边界中：
+2. **RFC 5322 / RFC 2046 `multipart/mixed` 附件草稿封装**：
+   将上述二进制附件文件（`<= 45 MiB`）按 RFC 2045 标准进行单次 Base64 编码（76 列 `\r\n` 折行），作为标准 `application/octet-stream` 文件附件写入草稿箱：
    ```eml
    From: shared-bus@example.com
    To: shared-bus@example.com
@@ -170,20 +180,31 @@ IMBP/1.0 负责 Rust 服务端通过 IMAP 协议对共享草稿箱进行加密�
    Date: Fri, 11 Dec 2026 02:05:00 +0000
    Message-ID: <550e8400-e29b-41d4-a716-446655440000@smtpp.internal>
    MIME-Version: 1.0
+   Content-Type: multipart/mixed; boundary="smtpp-mime-9f8e7d6c5b4a3210"
+
+   --smtpp-mime-9f8e7d6c5b4a3210
    Content-Type: text/plain; charset=utf-8
    Content-Transfer-Encoding: 7bit
 
-   -----BEGIN SMTPP BUNDLE-----
-   U00xAMf4k2L9pQ1x7vR3...（每行 76 字符标准 Base64）...
+   Draft attachment synchronized.
+
+   --smtpp-mime-9f8e7d6c5b4a3210
+   Content-Type: application/octet-stream; name="bundle-7a1f9c23.bin"
+   Content-Disposition: attachment; filename="bundle-7a1f9c23.bin"
+   Content-Transfer-Encoding: base64
+
+   U00yAMf4k2L9pQ1x7vR3...（每行 76 字符标准 Base64 附件数据）...
    ...
-   -----END SMTPP BUNDLE-----
+   --smtpp-mime-9f8e7d6c5b4a3210--
    ```
-   解析器只需提取 `-----BEGIN SMTPP BUNDLE-----` 与 `-----END SMTPP BUNDLE-----` 之间的非空白字符进行 Base64 解码，即使邮件服务商追加空行、转换换行符或包裹外层 MIME，也完全不影响解码。
+   接收方解析 MIME `boundary`，定位 `Content-Disposition: attachment`（或 `application/octet-stream`）附件段并解码还原二进制密文包。
 
-### 4.5 大包分片、攒包与 ARQ 重传机制
+### 4.5 45MB 附件容量管理、大文件分片与 ARQ 重传机制
 
-- **大包分片（Fragmentation）**：若单条客户端载荷超过 `max_fragment_bytes`（默认 `512 KiB`），发送端服务端将其切分为 `frag_total` 个 `DATA` 帧（共享同一 `msg_id`，`frag_idx` 从 `0` 至 `frag_total - 1`）。接收端服务端在内存重组池中集齐所有分片后合并投递；超过 `reassembly_timeout_secs`（默认 `600s`）未集齐的残片自动丢弃。
-- **合并打包（Coalescing）**：在每个 `60s` 周期触发时，发往同一 `dst_node` 的待发帧与 ACK 按 FIFO 装入同一 `Bundle`，若累计体积达到 `max_bundle_bytes`（默认 `4 MiB`），自动切分为多个 `Bundle` 依次 `APPEND`。
+- **单附件默认上限（`max_attachment_bytes = 45 MiB = 47,185,920 Bytes`）**：
+  - `44.9 MiB` 以内的图片、文档或压缩包无需拆分，直接由单封草稿的**单个加密附件**一次传完；
+  - 同一 `60s` 周期内的多张图片或多条短消息，只要合并后的加密附件二进制总大小不超过 `45 MiB`，均自动打包进**同一个附件**；超出时自动滚动生成下一封附件草稿。
+- **超大文件自动分片（Fragmentation）**：若单个文件超过单附件净载荷上限（默认 `max_fragment_bytes = 44 MiB`，且自动受 `max_attachment_bytes` 约束），发送端服务端将其切分为 `frag_total` 个原始字节分片，分装在多封 `<= 45 MiB` 的附件草稿中发送；接收端服务端在内存重组池中集齐所有分片后无损拼接投递（超过 `reassembly_timeout_secs = 600s` 未集齐的残片自动回收）。
 - **捎带确认与超时重传（Piggybacked ACK & ARQ）**：
   - 接收端成功解密并入队一个 `Bundle` 后，首先标记并 `UID EXPUNGE` 删除该草稿，同时向原 `src_node` 的待发队列推入一条 `BundleAck(bundle_id)`；
   - 发送端将已 `APPEND` 的 `Bundle` 保留在待确认表（In-Flight Table）中。若超过 `ack_timeout_secs`（默认 `180s`，即 3 个轮询周期）仍未收到 `BundleAck`，则使用新随机 Nonce 重新写入草稿箱，最多重试 `max_retries`（默认 `3` 次）；

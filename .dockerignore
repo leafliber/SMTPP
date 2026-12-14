@@ -1,0 +1,14 @@
+.git
+.gitignore
+dist
+**/target
+**/__pycache__
+*.pyc
+.mock_drafts
+*.eml
+certs
+web
+docs
+tests
+smtpp-client
+README.md

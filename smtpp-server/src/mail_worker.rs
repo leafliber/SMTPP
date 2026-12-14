@@ -36,7 +36,8 @@ impl MailSyncWorker {
             driver = %cfg.mail.driver,
             poll_interval_secs = base_interval,
             poll_jitter_secs = max_jitter,
-            "Mail synchronization worker started"
+            max_attachment_mb = cfg.mail.max_attachment_bytes / (1024 * 1024),
+            "Mail synchronization worker started (IMBP/2.0 MIME Attachment mode)"
         );
 
         let mut uid_validity: u32 = 0;
@@ -64,7 +65,6 @@ impl MailSyncWorker {
                 }
             }
 
-            // Every 15 cycles, include older UIDs in header scan to garbage-collect orphan TTL drafts
             let run_gc_scan = cycle_count % 15 == 0;
             self.execute_sync_cycle(&mut uid_validity, &mut last_seen_uid, run_gc_scan)
                 .await;
@@ -78,7 +78,6 @@ impl MailSyncWorker {
         last_seen_uid: &mut u32,
         include_all_for_gc: bool,
     ) {
-        // Phase 1: Poll shared Drafts folder, filter blinded Subject tags, ingest & delete matched
         if let Err(e) = self
             .poll_and_consume_drafts(uid_validity, last_seen_uid, include_all_for_gc)
             .await
@@ -86,7 +85,6 @@ impl MailSyncWorker {
             error!(error = %e, "Drafts polling phase encountered an error");
         }
 
-        // Phase 2: Coalesce outbound messages & piggybacked ACKs into encrypted Draft bundles
         self.flush_outbound_bundles().await;
     }
 
@@ -98,6 +96,7 @@ impl MailSyncWorker {
     ) -> anyhow::Result<()> {
         let cfg = self.router.config();
         let local_node = &cfg.node.node_id;
+        let max_attachment_bytes = cfg.mail.max_attachment_bytes;
 
         let scan = self
             .storage
@@ -120,27 +119,29 @@ impl MailSyncWorker {
                 *last_seen_uid = hdr.uid;
             }
 
-            // 1. Check if Subject carries a blinded HMAC tag addressed to THIS server node
             if let Some(subject_token) =
                 self.crypto.match_subject_for_node(&hdr.subject, local_node)
             {
-                debug!(uid = hdr.uid, "Matched incoming SMTPP draft for local node");
+                debug!(uid = hdr.uid, "Matched incoming SMTPP attachment draft for local node");
                 let Some(raw_eml) = self.storage.fetch_draft_body(hdr.uid).await? else {
                     continue;
                 };
 
-                match self.crypto.decrypt_bundle_from_eml(&subject_token, &raw_eml) {
+                match self.crypto.decrypt_bundle_from_eml(
+                    &subject_token,
+                    &raw_eml,
+                    max_attachment_bytes,
+                ) {
                     Ok(bundle) => {
-                        let bundle_id = bundle.bundle_id.clone();
+                        let bundle_id = bundle.manifest.bundle_id.clone();
                         if let Err(e) = self.router.ingest_incoming_bundle(bundle).await {
                             warn!(
                                 uid = hdr.uid,
                                 bundle_id = %bundle_id,
                                 error = %e,
-                                "Failed to ingest decrypted bundle"
+                                "Failed to ingest decrypted attachment bundle"
                             );
                         }
-                        // Unicast consumption: immediately delete consumed draft from mailbox
                         if let Err(e) = self.storage.delete_draft(hdr.uid).await {
                             warn!(
                                 uid = hdr.uid,
@@ -154,7 +155,7 @@ impl MailSyncWorker {
                         warn!(
                             uid = hdr.uid,
                             error = %e,
-                            "Draft matched Subject tag but failed AEAD decryption; deleting corrupted SMTPP draft"
+                            "Draft matched Subject tag but failed MIME/AEAD decryption; deleting corrupted draft"
                         );
                         let _ = self.storage.delete_draft(hdr.uid).await;
                     }
@@ -162,7 +163,6 @@ impl MailSyncWorker {
                 continue;
             }
 
-            // 2. Orphan/Zombie SMTPP Draft TTL Garbage Collection (never touches non-SMTPP human drafts)
             if include_all_for_gc {
                 if let Some(created_ts) = hdr.created_epoch_secs {
                     if now_epoch.saturating_sub(created_ts) > ttl_secs
@@ -196,18 +196,19 @@ impl MailSyncWorker {
         }
 
         for (bundle, data_msg_ids, is_retransmit) in outbound {
-            let bundle_id = bundle.bundle_id.clone();
-            let dst_node = bundle.dst_node.clone();
-            let frame_count = bundle.frames.len();
-            let ack_count = bundle.acks.len();
+            let bundle_id = bundle.manifest.bundle_id.clone();
+            let dst_node = bundle.manifest.dst_node.clone();
+            let frame_count = bundle.manifest.frames.len();
+            let ack_count = bundle.manifest.acks.len();
 
-            let (_, raw_eml) = match self.crypto.encrypt_bundle_to_eml(mailbox_addr, &bundle) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    error!(bundle_id = %bundle_id, error = %e, "Failed to encrypt outbound bundle");
-                    continue;
-                }
-            };
+            let (_, attachment_bytes, raw_eml) =
+                match self.crypto.encrypt_bundle_to_eml(mailbox_addr, &bundle) {
+                    Ok(triple) => triple,
+                    Err(e) => {
+                        error!(bundle_id = %bundle_id, error = %e, "Failed to encrypt outbound attachment bundle");
+                        continue;
+                    }
+                };
 
             let eml_len = raw_eml.len();
             match self.storage.append_draft(raw_eml).await {
@@ -217,9 +218,10 @@ impl MailSyncWorker {
                         dst_node = %dst_node,
                         frames = frame_count,
                         acks = ack_count,
+                        attachment_bytes,
                         eml_bytes = eml_len,
                         retransmit = is_retransmit,
-                        "Appended coalesced encrypted bundle to Drafts"
+                        "Appended coalesced encrypted MIME attachment draft"
                     );
                     self.router
                         .mark_bundle_appended(bundle, data_msg_ids, is_retransmit)
@@ -230,7 +232,7 @@ impl MailSyncWorker {
                         bundle_id = %bundle_id,
                         dst_node = %dst_node,
                         error = %e,
-                        "Failed to APPEND draft to mailbox; re-queueing for next cycle"
+                        "Failed to APPEND attachment draft to mailbox; re-queueing for next cycle"
                     );
                     self.router
                         .requeue_failed_append(bundle, is_retransmit)
@@ -248,4 +250,3 @@ fn compute_jitter(max_jitter: u64) -> u64 {
         0
     }
 }
-

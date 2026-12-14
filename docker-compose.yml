@@ -1,0 +1,18 @@
+services:
+  smtpp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: smtpp-server:latest
+    container_name: smtpp-server
+    restart: unless-stopped
+    ports:
+      - "9001:9001"
+    environment:
+      - RUST_LOG=info,smtpp_server=info
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config/server_a.toml:/etc/smtpp/server.toml:ro
+      # 如需启用 wss:// TLS，取消下行注释并挂载证书目录：
+      # - ./certs:/etc/smtpp/certs:ro
+    command: ["--config", "/etc/smtpp/server.toml", "--sync-on-start"]

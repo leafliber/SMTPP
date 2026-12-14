@@ -4,6 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::Path;
 
+/// Default binary attachment limit per Draft email: 45 MiB (47,185,920 bytes)
+pub const DEFAULT_MAX_ATTACHMENT_BYTES: usize = 45 * 1024 * 1024;
+/// Default single fragment threshold: 44 MiB (leaves headroom for manifest + AEAD tag inside 45 MiB)
+pub const DEFAULT_MAX_FRAGMENT_BYTES: usize = 44 * 1024 * 1024;
+/// Default WebSocket max frame/message size: 128 MiB (supports Base64-encoded 45 MiB+ files)
+pub const DEFAULT_MAX_WS_FRAME_BYTES: usize = 128 * 1024 * 1024;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
     pub node: NodeConfig,
@@ -38,6 +45,9 @@ pub struct WsConfig {
     /// Maximum queued messages buffered per offline local client codename
     #[serde(default = "default_offline_queue_limit")]
     pub offline_queue_limit: usize,
+    /// Maximum WebSocket frame/message size in bytes (default: 128 MiB)
+    #[serde(default = "default_max_ws_frame_bytes")]
+    pub max_ws_frame_bytes: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,10 +84,10 @@ pub struct MailConfig {
     pub poll_jitter_secs: u64,
     /// 64-character hex string (32 bytes / 256-bit) master Pre-Shared Key
     pub psk_hex: String,
-    /// Maximum raw JSON bundle size before splitting into multiple Drafts (default: 4 MiB)
-    #[serde(default = "default_max_bundle_bytes")]
-    pub max_bundle_bytes: usize,
-    /// Maximum raw payload bytes per message fragment (default: 512 KiB)
+    /// Maximum encrypted binary attachment size per Draft email (default: 45 MiB = 47,185,920 bytes)
+    #[serde(default = "default_max_attachment_bytes", alias = "max_bundle_bytes")]
+    pub max_attachment_bytes: usize,
+    /// Maximum raw payload bytes per message fragment (default: 44 MiB = 46,137,344 bytes)
     #[serde(default = "default_max_fragment_bytes")]
     pub max_fragment_bytes: usize,
     /// Seconds to wait for peer BundleAck before retransmitting bundle (default: 180s)
@@ -116,6 +126,9 @@ fn default_handshake_timeout_secs() -> u64 {
 fn default_offline_queue_limit() -> usize {
     256
 }
+fn default_max_ws_frame_bytes() -> usize {
+    DEFAULT_MAX_WS_FRAME_BYTES
+}
 fn default_mail_driver() -> String {
     "imap".to_string()
 }
@@ -134,11 +147,11 @@ fn default_poll_interval_secs() -> u64 {
 fn default_poll_jitter_secs() -> u64 {
     5
 }
-fn default_max_bundle_bytes() -> usize {
-    4 * 1024 * 1024
+fn default_max_attachment_bytes() -> usize {
+    DEFAULT_MAX_ATTACHMENT_BYTES
 }
 fn default_max_fragment_bytes() -> usize {
-    512 * 1024
+    DEFAULT_MAX_FRAGMENT_BYTES
 }
 fn default_ack_timeout_secs() -> u64 {
     180
@@ -154,6 +167,14 @@ fn default_reassembly_timeout_secs() -> u64 {
 }
 fn default_dedup_window_size() -> usize {
     4096
+}
+
+impl MailConfig {
+    /// Clamps fragment size so 1 fragment + manifest + AEAD overhead always fits within `max_attachment_bytes`.
+    pub fn effective_max_fragment_bytes(&self) -> usize {
+        let safe_budget = self.max_attachment_bytes.saturating_sub(16 * 1024);
+        self.max_fragment_bytes.min(safe_budget).max(1024)
+    }
 }
 
 impl ServerConfig {
@@ -202,8 +223,8 @@ impl ServerConfig {
         if self.mail.poll_interval_secs == 0 {
             bail!("mail.poll_interval_secs must be >= 1");
         }
-        if self.mail.max_fragment_bytes == 0 || self.mail.max_bundle_bytes < 4096 {
-            bail!("invalid mail bundle/fragment size limits");
+        if self.mail.max_fragment_bytes == 0 || self.mail.max_attachment_bytes < 20 * 1024 {
+            bail!("mail.max_attachment_bytes must be >= 20480 and max_fragment_bytes > 0");
         }
 
         match self.mail.driver.as_str() {
