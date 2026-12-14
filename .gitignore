@@ -15,8 +15,12 @@ __pycache__/
 venv/
 ENV/
 
-# Runtime & local secrets / mock drafts
+# Runtime & local secrets / mock drafts / SQLite databases
 .mock_drafts/
+data/
+*.db
+*.db-wal
+*.db-shm
 *.eml
 certs/
 *.pem

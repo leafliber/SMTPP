@@ -1,6 +1,8 @@
 # =============================================================================
-# SMTPP Rust Server B 生产示例配置 (Network Zone B)
+# SMTPP v3.0 Web 管理端可直接导入的运行时配置模板 — Server B (Network Zone B)
+# 用法：登录 Web 管理端 ->「配置导入导出 & SQLite」-> 选择本文件一键导入至 SQLite
 # =============================================================================
+enabled = true
 
 [node]
 node_id = "server_b"
@@ -9,15 +11,8 @@ peer_nodes = ["server_a"]
 # localhost_alias = "host.docker.internal"
 
 [ws]
-listen_addr = "0.0.0.0:9002"
+listen_addr = "0.0.0.0:36001"
 auth_token = "smtpp-zone-b-secret-token-change-me"
-# 生产环境建议配置 TLS 证书开启 wss:// 加密连接：
-# tls_cert_path = "certs/server_b.crt"
-# tls_key_path  = "certs/server_b.key"
-
-# 可选全局客户端来源限制（默认不配置 = 不限制客户端源 IP 与源端口）：
-# source_ips   = ["localhost", "10.20.2.0/24"]
-# source_ports = [40001, 40002]
 handshake_timeout_secs = 10
 max_ws_frame_bytes = 134217728
 
@@ -30,14 +25,12 @@ imap_password = "your-email-app-password"
 drafts_folder = "Drafts"
 accept_invalid_certs = false
 
-# 初次/默认草稿箱定时获取与合并写入周期：60 秒 (+ 0..5 秒随机抖动)
 poll_interval_secs = 60
 poll_jitter_secs = 5
 
 # 与 Server A 完全一致的 256-bit 预共享主密钥
 psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
 
-# 单封草稿二进制文件附件默认上限 (45 MiB = 47,185,920 Bytes) 与超大载荷自动切片阈值 (44 MiB)
 max_attachment_bytes = 47185920
 max_fragment_bytes = 46137344
 ack_timeout_secs = 180
@@ -45,15 +38,9 @@ max_retries = 3
 draft_ttl_secs = 86400
 reassembly_timeout_secs = 600
 dedup_window_size = 4096
-
-# =============================================================================
-# 静态目的地代号与出站代理目标路由表（两端服务端保持一致）
-#   - client_ip       : 出口服务端代理连接的目标地址（支持具体 IP、域名或 "localhost"）
-#   - ports           : 仅限制连接的目标端口白名单；不写该字段表明不限制目标端口
-#   - source_ips      : 【独立来源限制】允许调用该路由的客户端源 IP/CIDR（默认不配置 = 不限制）
-#   - source_ports    : 【独立来源限制】允许调用该路由的客户端源端口（默认不配置 = 不限制）
-#   - allowed_sources : 【独立来源限制】允许调用该路由的 source_id/node（默认不配置 = 不限制）
-# =============================================================================
+proxy_connect_timeout_secs = 15
+proxy_initial_wait_ms = 600
+proxy_session_idle_secs = 300
 
 [[routes]]
 codename = "A_SERVER"
@@ -61,6 +48,7 @@ owner_node = "server_a"
 client_ip = "localhost"
 ports = [31001, 31002]
 description = "Zone A 本机受限目标端口服务"
+enabled = true
 
 [[routes]]
 codename = "B_SERVER"
@@ -68,15 +56,11 @@ owner_node = "server_b"
 client_ip = "localhost"
 ports = [3000, 3001]
 description = "Zone B 本机受限目标端口服务"
+enabled = true
 
 [[routes]]
 codename = "A_EQ12"
 owner_node = "server_a"
 client_ip = "10.10.1.12"
 description = "Zone A 内网主机目标（不限目标端口）"
-
-[[routes]]
-codename = "BRAVO_CORE"
-owner_node = "server_b"
-client_ip = "10.20.2.21"
-description = "Zone B 核心业务服务主机（不限目标端口）"
+enabled = true

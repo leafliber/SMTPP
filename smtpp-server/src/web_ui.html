@@ -1,0 +1,1845 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SMTPP Web 管理控制台</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-card: #111827;
+    --bg-elev: #1e293b;
+    --bg-input: #0f172a;
+    --border: #26334d;
+    --border-hi: #3b82f6;
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --text-muted: #64748b;
+    --primary: #3b82f6;
+    --primary-hover: #2563eb;
+    --ok: #10b981;
+    --ok-bg: rgba(16, 185, 129, 0.14);
+    --warn: #f59e0b;
+    --warn-bg: rgba(245, 158, 11, 0.14);
+    --err: #ef4444;
+    --err-bg: rgba(239, 68, 68, 0.15);
+    --cyan: #06b6d4;
+    --purple: #8b5cf6;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(circle at 15% 0%, #13203d 0%, var(--bg) 55%);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.5;
+    font-size: 14px;
+  }
+  .hidden { display: none !important; }
+  .mono { font-family: var(--mono); }
+
+  /* Login Screen */
+  .login-wrap {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .login-card {
+    width: 100%;
+    max-width: 410px;
+    background: rgba(17, 24, 39, 0.92);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 32px 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-family: var(--mono);
+    color: var(--cyan);
+    background: rgba(6, 182, 212, 0.12);
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 14px;
+  }
+  .login-card h1 { font-size: 21px; font-weight: 700; margin-bottom: 6px; }
+  .login-card p { color: var(--text-dim); font-size: 13px; margin-bottom: 22px; }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(11, 17, 32, 0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .logo-title { font-weight: 700; font-size: 16px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 8px; }
+  .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* Pills & Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: var(--mono);
+    white-space: nowrap;
+  }
+  .badge-ok { background: var(--ok-bg); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+  .badge-warn { background: var(--warn-bg); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+  .badge-err { background: var(--err-bg); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+  .badge-info { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
+  .badge-dim { background: rgba(148, 163, 184, 0.12); color: var(--text-dim); border: 1px solid rgba(148, 163, 184, 0.25); }
+
+  /* Navigation Tabs */
+  .nav-bar {
+    display: flex;
+    gap: 6px;
+    padding: 10px 24px 0;
+    border-bottom: 1px solid var(--border);
+    background: rgba(17, 24, 39, 0.55);
+    overflow-x: auto;
+  }
+  .nav-tab {
+    background: transparent;
+    color: var(--text-dim);
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 10px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .nav-tab:hover { color: var(--text); }
+  .nav-tab.active {
+    color: #60a5fa;
+    border-bottom-color: var(--primary);
+    background: rgba(59, 130, 246, 0.07);
+  }
+
+  /* Main Container */
+  .container { max-width: 1420px; margin: 0 auto; padding: 20px 24px 48px; }
+
+  /* Banners */
+  .banner {
+    border-radius: 10px;
+    padding: 14px 18px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .banner-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
+  .banner-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca; }
+
+  /* Grid & Cards */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .kpi-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 15px 16px;
+  }
+  .kpi-label { color: var(--text-dim); font-size: 12px; font-weight: 500; margin-bottom: 6px; }
+  .kpi-val { font-size: 22px; font-weight: 700; font-family: var(--mono); color: #f8fafc; margin-bottom: 4px; }
+  .kpi-sub { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .card-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .card-title { font-size: 15px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px; }
+  .card-desc { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: #475569; background: #273549; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+  .btn-ok:hover { background: rgba(16, 185, 129, 0.28); }
+  .btn-danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.4); color: #f87171; }
+  .btn-danger:hover { background: rgba(239, 68, 68, 0.28); }
+  .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+
+  /* Filter Pills */
+  .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .pill.active { background: rgba(59, 130, 246, 0.2); border-color: var(--primary); color: #93c5fd; font-weight: 600; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left;
+    padding: 9px 10px;
+    color: var(--text-dim);
+    font-weight: 600;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 9px 10px;
+    border-bottom: 1px solid rgba(38, 51, 77, 0.55);
+    vertical-align: middle;
+  }
+  tr:hover td { background: rgba(30, 41, 59, 0.38); }
+  .empty-row { text-align: center; color: var(--text-muted); padding: 24px !important; }
+
+  /* Forms */
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field-full { grid-column: 1 / -1; }
+  .field label { font-size: 12.5px; font-weight: 600; color: #cbd5e1; }
+  .field .hint { font-size: 11.5px; color: var(--text-muted); }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 11px;
+    color: var(--text);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  textarea { font-family: var(--mono); font-size: 12.5px; resize: vertical; min-height: 180px; }
+  input:focus, select:focus, textarea:focus { border-color: var(--border-hi); }
+  .input-row { display: flex; gap: 6px; align-items: center; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; margin-top: 4px; }
+  .checkbox-row input { width: 16px; height: 16px; accent-color: var(--primary); }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(3, 7, 18, 0.78);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .modal {
+    width: 100%;
+    max-width: 660px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 22px 24px;
+    box-shadow: 0 25px 65px rgba(0, 0, 0, 0.65);
+  }
+  .modal-ftr { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+  /* Toast */
+  #toast-box {
+    position: fixed;
+    bottom: 22px;
+    right: 22px;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 420px;
+  }
+  .toast {
+    padding: 11px 15px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 500;
+    background: #1e293b;
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    animation: fadeIn 0.18s ease-out;
+  }
+  .toast-ok { border-left: 4px solid var(--ok); }
+  .toast-err { border-left: 4px solid var(--err); }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  .chart-box { width: 100%; height: 190px; background: rgba(15, 23, 42, 0.55); border-radius: 9px; padding: 10px; border: 1px solid rgba(38, 51, 77, 0.6); }
+  .legend-row { display: flex; gap: 16px; font-size: 12px; color: var(--text-dim); }
+  .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+</style>
+</head>
+<body>
+
+<!-- ==================== LOGIN VIEW ==================== -->
+<div id="login-view" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="brand-badge">SMTPP v3.0 · SQLite + Web Admin</div>
+    <h1>服务端管理控制台</h1>
+    <p>请输入 <span class="mono">server.toml</span> 中配置的静态管理密码登录</p>
+    <form id="login-form">
+      <div class="field" style="margin-bottom: 16px;">
+        <label for="login-pwd">静态管理密码</label>
+        <input type="password" id="login-pwd" placeholder="输入管理密码..." autocomplete="current-password" required />
+      </div>
+      <div id="login-err" class="banner banner-err hidden" style="padding: 9px 12px; font-size: 12.5px;"></div>
+      <button type="submit" class="btn btn-primary" style="width: 100%; padding: 10px;" id="login-btn">登 录 控 制 台</button>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MAIN CONSOLE VIEW ==================== -->
+<div id="app-view" class="hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-title"><span class="logo-dot"></span> SMTPP 管理端</div>
+      <span id="hdr-node-badge" class="badge badge-info">node: -</span>
+      <span id="hdr-engine-badge" class="badge badge-dim">加载中</span>
+      <span id="hdr-ws-badge" class="badge badge-dim">WS: -</span>
+      <span id="hdr-sync-countdown" class="badge badge-dim">同步: -</span>
+    </div>
+    <div class="topbar-right">
+      <label class="checkbox-row" style="font-size: 12px; color: var(--text-dim); margin-right: 6px;">
+        <input type="checkbox" id="auto-refresh-chk" checked /> 3s 自动刷新
+      </label>
+      <button class="btn btn-sm" id="btn-sync-now" onclick="triggerSyncNow()">立即同步草稿箱</button>
+      <button class="btn btn-sm" id="btn-toggle-svc" onclick="toggleServiceRunning()">启停服务</button>
+      <button class="btn btn-sm" onclick="refreshCurrentTab()">刷新</button>
+      <button class="btn btn-sm btn-danger" onclick="doLogout()">退出</button>
+    </div>
+  </header>
+
+  <nav class="nav-bar">
+    <button class="nav-tab active" data-tab="overview" onclick="switchTab('overview')">监控与统计总览</button>
+    <button class="nav-tab" data-tab="state" onclick="switchTab('state')">数据状态明细</button>
+    <button class="nav-tab" data-tab="routes" onclick="switchTab('routes')">目标路由表管理</button>
+    <button class="nav-tab" data-tab="settings" onclick="switchTab('settings')">协议与邮箱配置</button>
+    <button class="nav-tab" data-tab="backup" onclick="switchTab('backup')">配置导入导出 & SQLite</button>
+  </nav>
+
+  <main class="container">
+    <!-- Unconfigured / Engine Error Banners -->
+    <div id="unconfigured-banner" class="banner banner-warn hidden">
+      <div>
+        <strong>当前节点尚未完成初始化运行配置（待机模式）</strong><br/>
+        <span style="font-size: 12.5px;">所有协议、WebSocket、共享邮箱草稿箱与目标路由配置均保存在 SQLite 中。请前往填写配置或直接导入已有配置文件。</span>
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn btn-sm btn-primary" onclick="switchTab('settings')">前往填写配置</button>
+        <button class="btn btn-sm" onclick="switchTab('backup')">导入 TOML / JSON 配置</button>
+      </div>
+    </div>
+
+    <div id="engine-err-banner" class="banner banner-err hidden">
+      <div>
+        <strong>运行引擎启动异常：</strong>
+        <span id="engine-err-text" class="mono" style="font-size: 12.5px;"></span>
+      </div>
+      <button class="btn btn-sm" onclick="switchTab('settings')">检查配置</button>
+    </div>
+
+    <!-- ==================== TAB 1: OVERVIEW ==================== -->
+    <section id="tab-overview">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">在线客户端 / 活跃代理流</div>
+          <div class="kpi-val" id="kpi-active">0 / 0</div>
+          <div class="kpi-sub" id="kpi-active-sub">鉴权通过: 0 · 拒绝: 0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">累计代理总流量 (上行 / 下行)</div>
+          <div class="kpi-val" id="kpi-bytes">0 B / 0 B</div>
+          <div class="kpi-sub" id="kpi-bytes-sub">SQLite 持久化累计净荷</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">代理请求状态统计</div>
+          <div class="kpi-val" id="kpi-streams">0</div>
+          <div class="kpi-sub" id="kpi-streams-sub">完成: 0 · 失败: 0 · 拦截: 0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">草稿箱加密附件包 (发 / 收)</div>
+          <div class="kpi-val" id="kpi-bundles">0 / 0</div>
+          <div class="kpi-sub" id="kpi-bundles-sub">附件流量: ↑0 B ↓0 B</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">ARQ 待确认队列 & 往返时延</div>
+          <div class="kpi-val" id="kpi-arq">0 待发 / 0 在途</div>
+          <div class="kpi-sub" id="kpi-arq-sub">已确认: 0 · 重传: 0 · RTT: -</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">草稿箱同步游标与健康度</div>
+          <div class="kpi-val" id="kpi-sync">UID 0</div>
+          <div class="kpi-sub" id="kpi-sync-sub">成功: 0 · 异常: 0 · GC清理: 0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">近 60 分钟代理流量与草稿箱附件吞吐趋势 (SQLite 时序聚合)</div>
+            <div class="card-desc" id="ov-meta-line">节点运行时间: - · SQLite 数据文件: -</div>
+          </div>
+          <div class="legend-row">
+            <span><i class="legend-dot" style="background:#3b82f6;"></i>代理业务流量 (上行+下行)</span>
+            <span><i class="legend-dot" style="background:#10b981;"></i>草稿箱附件传输量</span>
+          </div>
+        </div>
+        <div class="chart-box" id="timeseries-chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">目标路由代号监控与流量分布</div>
+            <div class="card-desc">展示各目标代号的目标端口白名单（ports 仅限制连接目标端口）与累计转发统计</div>
+          </div>
+          <button class="btn btn-sm" onclick="switchTab('routes')">管理路由表</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>目标代号</th>
+                <th>归属出口节点</th>
+                <th>目标主机:允许目标端口</th>
+                <th>状态</th>
+                <th>总请求 / 完成</th>
+                <th>失败 / 安全拦截</th>
+                <th>上行流量</th>
+                <th>下行流量</th>
+                <th>最近活跃时间</th>
+              </tr>
+            </thead>
+            <tbody id="ov-routes-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: DATA STATE ==================== -->
+    <section id="tab-state" class="hidden">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">当前在线 WebSocket 发送客户端</div>
+            <span class="badge badge-info" id="st-ws-count">0 在线</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>会话 ID</th><th>客户端身份 (source_id)</th><th>来源地址</th><th>活跃流</th><th>接入时间</th></tr>
+              </thead>
+              <tbody id="st-ws-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">跨网草稿箱待打包缓冲队列 (Peer Outboxes)</div>
+            <span class="badge badge-dim" id="st-outbox-summary">0 帧 / 0 ACK</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>对端节点</th><th>待发数据帧数</th><th>待顺风车捎带 ACK</th><th>待打包净荷字节</th></tr>
+              </thead>
+              <tbody id="st-outbox-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">代理数据流状态明细 (SQLite proxy_streams)</div>
+            <div class="card-desc">追踪每一条直连与跨邮箱慢代理 TCP/HTTP 连接的完整生命周期</div>
+          </div>
+          <div class="pill-group" id="stream-filter-pills">
+            <button class="pill active" onclick="setStreamFilter('ALL', this)">全部</button>
+            <button class="pill" onclick="setStreamFilter('ACTIVE', this)">进行中</button>
+            <button class="pill" onclick="setStreamFilter('COMPLETED', this)">已完成</button>
+            <button class="pill" onclick="setStreamFilter('FAILED', this)">失败/超时</button>
+            <button class="pill" onclick="setStreamFilter('REJECTED', this)">安全拦截</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Stream ID</th>
+                <th>代理模式</th>
+                <th>调用来源</th>
+                <th>目标代号:端口</th>
+                <th>状态</th>
+                <th>↑ 上行 / ↓ 下行</th>
+                <th>发起时间</th>
+                <th>说明 / 错误详情</th>
+              </tr>
+            </thead>
+            <tbody id="st-streams-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">草稿箱加密附件包与 ARQ 重传账本 (SQLite mail_bundles)</div>
+            <div class="card-desc">已确认/已消费附件自动释放二进制缓存，仅保留轻量元数据账本</div>
+          </div>
+          <div class="pill-group">
+            <button class="pill active" onclick="setBundleFilter('ALL', this)">全部</button>
+            <button class="pill" onclick="setBundleFilter('IN_FLIGHT', this)">等待对端 ACK</button>
+            <button class="pill" onclick="setBundleFilter('ACKED', this)">已确认</button>
+            <button class="pill" onclick="setBundleFilter('CONSUMED', this)">已接收处理</button>
+            <button class="pill" onclick="setBundleFilter('EXPIRED', this)">重传超限</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bundle ID</th>
+                <th>方向</th>
+                <th>源节点 → 目标节点</th>
+                <th>ARQ 状态</th>
+                <th>帧数 / ACK数</th>
+                <th>加密附件大小</th>
+                <th>重传次数</th>
+                <th>最近发送/接收时间</th>
+              </tr>
+            </thead>
+            <tbody id="st-bundles-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">系统同步与安全审计日志 (SQLite event_logs)</div>
+          <div class="pill-group">
+            <button class="pill active" onclick="setEventFilter('ALL', this)">全部</button>
+            <button class="pill" onclick="setEventFilter('MAIL_SYNC', this)">邮件同步</button>
+            <button class="pill" onclick="setEventFilter('PROXY', this)">代理拦截</button>
+            <button class="pill" onclick="setEventFilter('WS_AUTH', this)">客户端鉴权</button>
+            <button class="pill" onclick="setEventFilter('CONFIG', this)">配置变更</button>
+            <button class="pill" onclick="setEventFilter('ADMIN', this)">管理登录</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>时间</th><th>级别</th><th>模块</th><th>事件摘要</th><th>附加详情</th></tr>
+            </thead>
+            <tbody id="st-events-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: ROUTES CRUD ==================== -->
+    <section id="tab-routes" class="hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">静态目的地代号与目标路由表 (SQLite 持久化 · 零停机热生效)</div>
+            <div class="card-desc">
+              <strong>安全规则：</strong><span class="mono">ports</span> 字段<strong>仅限制出口服务端连接的目标端口</strong>（留空表示不限制目标端口）；来源限制（<span class="mono">source_ips / source_ports / allowed_sources</span>）独立选配，默认留空均不限制来源。
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="openRouteModal(null)">+ 新增目标路由</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>目标代号</th>
+                <th>出口节点 (owner_node)</th>
+                <th>目标地址 (client_ip)</th>
+                <th>允许目标端口 (ports)</th>
+                <th>独立来源限制 (可选)</th>
+                <th>备注说明</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="routes-crud-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: RUNTIME SETTINGS ==================== -->
+    <section id="tab-settings" class="hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">1. 服务开关与节点拓扑标识 ([node])</div>
+            <div class="card-desc">引导信息：Web 管理端监听于 <span id="boot-web-addr" class="mono">-</span> · SQLite 文件：<span id="boot-db-path" class="mono">-</span></div>
+          </div>
+          <span class="badge badge-info" id="cfg-rev-badge">版本 v1</span>
+        </div>
+        <div class="form-grid">
+          <div class="field field-full">
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfg-enabled" />
+              <span>启用并运行代理与草稿箱同步服务（保存后立即热启动或热重载）</span>
+            </label>
+          </div>
+          <div class="field">
+            <label>本机节点标识 (node_id)</label>
+            <input type="text" id="cfg-node-id" placeholder="例如: server_a" class="mono" />
+            <span class="hint">对端服务端只需将 node_id 与 peer_nodes 互换</span>
+          </div>
+          <div class="field">
+            <label>对端节点列表 (peer_nodes，逗号分隔)</label>
+            <input type="text" id="cfg-peer-nodes" placeholder="例如: server_b" class="mono" />
+          </div>
+          <div class="field">
+            <label>容器宿主机 localhost 映射别名 (可选)</label>
+            <div class="input-row">
+              <input type="text" id="cfg-localhost-alias" placeholder="留空默认 127.0.0.1" class="mono" />
+              <button type="button" class="btn btn-sm" onclick="document.getElementById('cfg-localhost-alias').value='host.docker.internal'">填入 Docker 宿主机</button>
+            </div>
+            <span class="hint">Docker 容器内运行且需访问宿主机端口服务时填 host.docker.internal</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">2. 外部通信协议配置 (EWSP/1.0 — 发送客户端 WebSocket 接入)</div>
+            <div class="card-desc">全局来源限制默认留空（不限制客户端源 IP 和源端口，仅校验 auth_token）</div>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>WebSocket 监听地址 (listen_addr)</label>
+            <input type="text" id="cfg-ws-addr" placeholder="0.0.0.0:36001" class="mono" />
+          </div>
+          <div class="field">
+            <label>客户端鉴权密钥 (auth_token)</label>
+            <div class="input-row">
+              <input type="password" id="cfg-ws-token" class="mono" />
+              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-ws-token')">显隐</button>
+              <button type="button" class="btn btn-sm" onclick="generateHexInto('cfg-ws-token', 12)">随机生成</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>握手超时时间 (秒)</label>
+            <input type="number" id="cfg-ws-timeout" min="1" max="300" />
+          </div>
+          <div class="field">
+            <label>单帧最大字节数 (默认 128 MiB)</label>
+            <input type="number" id="cfg-ws-max-frame" min="65536" class="mono" />
+          </div>
+          <div class="field">
+            <label>可选全局客户端源 IP 白名单 (逗号分隔)</label>
+            <input type="text" id="cfg-ws-sips" placeholder="留空=不限制，支持 localhost, 10.10.1.0/24" class="mono" />
+          </div>
+          <div class="field">
+            <label>可选全局客户端源端口白名单 (逗号分隔)</label>
+            <input type="text" id="cfg-ws-sports" placeholder="留空=不限制客户端源端口" class="mono" />
+          </div>
+          <div class="field">
+            <label>可选 WSS TLS 证书路径 (PEM)</label>
+            <input type="text" id="cfg-ws-cert" placeholder="留空使用 ws:// 明文或内网隧道" class="mono" />
+          </div>
+          <div class="field">
+            <label>可选 WSS TLS 私钥路径 (PEM)</label>
+            <input type="text" id="cfg-ws-key" placeholder="留空使用 ws://" class="mono" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">3. 内部通信协议配置 (IMBP/2.0 — 共享邮箱草稿箱 45MB 加密附件总线)</div>
+            <div class="card-desc">共享同一草稿箱的所有服务端必须使用完全相同的 64 位十六进制 psk_hex 主密钥</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-ok" id="btn-test-mail" onclick="testMailConnection()">测试邮箱连通性</button>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>草稿箱存储驱动 (driver)</label>
+            <select id="cfg-mail-driver" onchange="updateMailDriverFields()">
+              <option value="imap">imap — 真实 IMAPS 共享邮箱草稿箱</option>
+              <option value="dir">dir — 本地共享目录模拟草稿箱 (联调测试)</option>
+            </select>
+          </div>
+          <div class="field field-imap">
+            <label>IMAPS 服务器主机 (imap_host)</label>
+            <input type="text" id="cfg-imap-host" placeholder="mail.example.com" class="mono" />
+          </div>
+          <div class="field field-imap">
+            <label>IMAPS 端口 (imap_port)</label>
+            <input type="number" id="cfg-imap-port" min="1" max="65535" class="mono" />
+          </div>
+          <div class="field field-imap">
+            <label>共享邮箱账号 (imap_user)</label>
+            <input type="text" id="cfg-imap-user" placeholder="user@example.com" class="mono" />
+          </div>
+          <div class="field field-imap">
+            <label>邮箱密码 / IMAP 授权码 (imap_password)</label>
+            <div class="input-row">
+              <input type="password" id="cfg-imap-pwd" class="mono" />
+              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-imap-pwd')">显隐</button>
+            </div>
+          </div>
+          <div class="field field-imap">
+            <label>草稿箱文件夹名称 (drafts_folder)</label>
+            <input type="text" id="cfg-drafts-folder" placeholder="Drafts 或 [Gmail]/Drafts" class="mono" />
+          </div>
+          <div class="field field-imap">
+            <label>TLS 证书校验</label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfg-accept-invalid-certs" />
+              <span>允许自签名/内网无效证书 (accept_invalid_certs)</span>
+            </label>
+          </div>
+          <div class="field field-dir hidden">
+            <label>本地共享模拟草稿目录 (mock_dir_path)</label>
+            <input type="text" id="cfg-mock-dir" placeholder="./.mock_drafts" class="mono" />
+          </div>
+
+          <div class="field field-full">
+            <label>256-bit 预共享主密钥 (psk_hex，64 位十六进制，两端必须严格一致)</label>
+            <div class="input-row">
+              <input type="password" id="cfg-psk-hex" class="mono" />
+              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-psk-hex')">显隐</button>
+              <button type="button" class="btn btn-sm" onclick="generateHexInto('cfg-psk-hex', 32)">随机生成 64 位密钥</button>
+              <button type="button" class="btn btn-sm" onclick="copyFieldValue('cfg-psk-hex')">复制</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>草稿定时轮询周期 (秒，默认 60)</label>
+            <input type="number" id="cfg-poll-secs" min="1" max="86400" />
+          </div>
+          <div class="field">
+            <label>防并发随机抖动上限 (秒，默认 5)</label>
+            <input type="number" id="cfg-jitter-secs" min="0" max="120" />
+          </div>
+          <div class="field">
+            <label>单封邮件二进制附件上限 (字节，默认 45 MiB)</label>
+            <input type="number" id="cfg-max-att" min="20480" class="mono" />
+          </div>
+          <div class="field">
+            <label>大载荷自动分片阈值 (字节，默认 44 MiB)</label>
+            <input type="number" id="cfg-max-frag" min="1024" class="mono" />
+          </div>
+          <div class="field">
+            <label>ARQ 等待对端 ACK 超时 (秒)</label>
+            <input type="number" id="cfg-ack-timeout" min="5" />
+          </div>
+          <div class="field">
+            <label>ARQ 最大重传次数</label>
+            <input type="number" id="cfg-max-retries" min="0" max="20" />
+          </div>
+          <div class="field">
+            <label>出站目标连接超时 (秒)</label>
+            <input type="number" id="cfg-proxy-conn-timeout" min="1" />
+          </div>
+          <div class="field">
+            <label>同周期快速响应采集窗口 (毫秒)</label>
+            <input type="number" id="cfg-proxy-init-wait" min="50" />
+          </div>
+          <div class="field">
+            <label>长连接空闲超时 (秒)</label>
+            <input type="number" id="cfg-proxy-idle" min="5" />
+          </div>
+          <div class="field">
+            <label>僵尸草稿 TTL 自动清理时间 (秒)</label>
+            <input type="number" id="cfg-draft-ttl" min="60" />
+          </div>
+        </div>
+        <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn" onclick="loadConfigIntoForm()">重置未保存修改</button>
+          <button type="button" class="btn btn-primary" onclick="saveFullConfig()">保存配置至 SQLite 并热生效</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: IMPORT / EXPORT & SQLITE ==================== -->
+    <section id="tab-backup" class="hidden">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <div class="card-title">配置导出与对端节点快速克隆</div>
+              <div class="card-desc">支持导出本节点完整配置，或自动互换 node_id/peer_nodes 生成对端镜像配置</div>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <button class="btn btn-primary" onclick="downloadConfigExport('toml', false)">导出当前节点配置 (.toml)</button>
+              <button class="btn btn-primary" onclick="downloadConfigExport('json', false)">导出当前节点配置 (.json)</button>
+            </div>
+            <div style="padding: 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;">
+              <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px; color: #93c5fd;">一键生成对端节点镜像配置 (Peer Mirror)</div>
+              <div style="font-size: 12px; color: var(--text-dim); margin-bottom: 10px;">自动互换本机与对端节点标识，完整保留相同的共享邮箱、64位 psk_hex 主密钥及目标路由表，可直接导入另一台服务端。</div>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button class="btn btn-sm btn-ok" onclick="downloadConfigExport('toml', true)">导出对端镜像配置 (.toml)</button>
+                <button class="btn btn-sm btn-ok" onclick="downloadConfigExport('json', true)">导出对端镜像配置 (.json)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <div class="card-title">SQLite 数据库存储状态与维护</div>
+              <div class="card-desc" id="db-path-label">路径: -</div>
+            </div>
+          </div>
+          <div id="db-stats-grid" class="form-grid" style="grid-template-columns: repeat(2, 1fr); margin-bottom: 14px; font-family: var(--mono); font-size: 12.5px;"></div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button class="btn btn-sm" onclick="pruneDatabase(false)">清理历史闭合流与日志并压缩 (VACUUM)</button>
+            <button class="btn btn-sm btn-danger" onclick="pruneDatabase(true)">重置所有累计统计计数</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <div class="card-title">导入配置文件 (支持 TOML 或 JSON)</div>
+            <div class="card-desc">选择本地 .toml / .json 配置文件或直接粘贴内容，校验无误后写入 SQLite 并立即热生效</div>
+          </div>
+          <div>
+            <input type="file" id="import-file-input" accept=".toml,.json,.txt" style="display:none" onchange="handleImportFileChosen(this)" />
+            <button class="btn btn-sm" onclick="document.getElementById('import-file-input').click()">选择本地文件 (.toml / .json)</button>
+          </div>
+        </div>
+        <div class="field" style="margin-bottom: 12px;">
+          <textarea id="import-textarea" placeholder="在此粘贴 TOML 或 JSON 格式的完整配置内容，或点击右上角“选择本地文件”..."></textarea>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+          <label class="checkbox-row">
+            <input type="checkbox" id="import-enable-chk" checked />
+            <span>导入后立即启用并启动运行服务 (enabled = true)</span>
+          </label>
+          <div style="display: flex; gap: 10px;">
+            <button class="btn" onclick="submitConfigImport(true)">校验格式并预览</button>
+            <button class="btn btn-primary" onclick="submitConfigImport(false)">确认导入并热生效</button>
+          </div>
+        </div>
+        <div id="import-preview-box" class="hidden" style="margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--bg-input); border: 1px solid var(--border); font-family: var(--mono); font-size: 12.5px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">SQLite 配置变更版本历史 (config_history)</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>版本号</th><th>变更动作</th><th>节点标识</th><th>路由数量</th><th>操作者 IP</th><th>变更时间</th></tr>
+            </thead>
+            <tbody id="cfg-history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ==================== ROUTE MODAL ==================== -->
+<div id="route-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="card-hdr">
+      <div class="card-title" id="route-modal-title">新增目标路由</div>
+      <button class="btn btn-sm" onclick="closeRouteModal()">关闭</button>
+    </div>
+    <input type="hidden" id="rm-orig-codename" />
+    <div class="form-grid">
+      <div class="field">
+        <label>目标代号 (codename) *</label>
+        <input type="text" id="rm-codename" placeholder="例如: B_SERVER" class="mono" />
+        <span class="hint">仅限字母、数字、下划线 _ 与连字符 -</span>
+      </div>
+      <div class="field">
+        <label>出口归属服务端 (owner_node) *</label>
+        <input type="text" id="rm-owner" placeholder="例如: server_b" class="mono" />
+        <span class="hint">由该节点负责向目标主机发起出站 TCP 连接</span>
+      </div>
+      <div class="field">
+        <label>目标主机地址 (client_ip) *</label>
+        <input type="text" id="rm-host" placeholder="localhost / 10.10.1.12 / 域名" class="mono" />
+        <span class="hint">填 localhost 表示出口服务端本机地址（或宿主机别名）</span>
+      </div>
+      <div class="field">
+        <label>允许连接的目标端口 (ports，逗号分隔)</label>
+        <input type="text" id="rm-ports" placeholder="留空=不限制目标端口，如: 3000, 3001" class="mono" />
+        <span class="hint">仅限制出口连接的目标端口，绝不限制客户端来源端口</span>
+      </div>
+      <div class="field field-full">
+        <label>备注说明 (description)</label>
+        <input type="text" id="rm-desc" placeholder="例如: Zone B 核心业务 Web 端口服务" />
+      </div>
+      <div class="field">
+        <label>独立来源 IP 限制 (source_ips，可选)</label>
+        <input type="text" id="rm-sips" placeholder="默认留空=不限制来源 IP" class="mono" />
+      </div>
+      <div class="field">
+        <label>独立来源端口限制 (source_ports，可选)</label>
+        <input type="text" id="rm-sports" placeholder="默认留空=不限制来源端口" class="mono" />
+      </div>
+      <div class="field field-full">
+        <label>允许调用者身份白名单 (allowed_sources，可选，逗号分隔)</label>
+        <input type="text" id="rm-asrc" placeholder="默认留空=不限制调用者身份 (可填 source_id 或 node_id)" class="mono" />
+      </div>
+      <div class="field field-full">
+        <label class="checkbox-row">
+          <input type="checkbox" id="rm-enabled" checked />
+          <span>启用该条目标路由</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-ftr">
+      <button class="btn" onclick="closeRouteModal()">取消</button>
+      <button class="btn btn-primary" onclick="saveRouteFromModal()">保存路由并热生效</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-box"></div>
+
+<script>
+  let currentTab = 'overview';
+  let latestOverview = null;
+  let loadedConfig = null;
+  let streamFilter = 'ALL';
+  let bundleFilter = 'ALL';
+  let eventFilter = 'ALL';
+  let nextSyncAtMs = 0;
+
+  function showToast(msg, ok = true) {
+    const box = document.getElementById('toast-box');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (ok ? 'toast-ok' : 'toast-err');
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => { el.remove(); }, 4200);
+  }
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function fmtBytes(b) {
+    const n = Number(b || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MiB';
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
+  }
+
+  function fmtTime(ms) {
+    if (!ms || ms <= 0) return '-';
+    const d = new Date(Number(ms));
+    const pad = v => String(v).padStart(2, '0');
+    return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function fmtUptime(secs) {
+    const s = Number(secs || 0);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (d > 0) return `${d}天 ${h}小时 ${m}分`;
+    if (h > 0) return `${h}小时 ${m}分 ${rem}秒`;
+    return `${m}分 ${rem}秒`;
+  }
+
+  async function apiFetch(url, opts = {}) {
+    const headers = Object.assign({ 'Accept': 'application/json' }, opts.headers || {});
+    if (opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    const resp = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts, { headers }));
+    if (resp.status === 401 && url !== '/api/auth/login') {
+      showLoginScreen();
+      throw new Error('会话已过期，请重新登录');
+    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `请求失败 (HTTP ${resp.status})`);
+    }
+    return data;
+  }
+
+  function showLoginScreen() {
+    document.getElementById('app-view').classList.add('hidden');
+    document.getElementById('login-view').classList.remove('hidden');
+    setTimeout(() => document.getElementById('login-pwd').focus(), 50);
+  }
+
+  function showAppScreen() {
+    document.getElementById('login-view').classList.add('hidden');
+    document.getElementById('app-view').classList.remove('hidden');
+  }
+
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pwd = document.getElementById('login-pwd').value;
+    const errBox = document.getElementById('login-err');
+    const btn = document.getElementById('login-btn');
+    errBox.classList.add('hidden');
+    btn.disabled = true;
+    try {
+      await apiFetch('/api/auth/login', { method: 'POST', body: { password: pwd } });
+      document.getElementById('login-pwd').value = '';
+      showAppScreen();
+      await loadConfigIntoForm();
+      await refreshCurrentTab();
+      showToast('登录成功，欢迎进入 SMTPP 管理控制台');
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function doLogout() {
+    try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+    showLoginScreen();
+  }
+
+  function switchTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll('.nav-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    ['overview', 'state', 'routes', 'settings', 'backup'].forEach(id => {
+      document.getElementById('tab-' + id).classList.toggle('hidden', id !== tab);
+    });
+    refreshCurrentTab();
+  }
+
+  async function refreshCurrentTab() {
+    try {
+      await fetchAndRenderOverview();
+      if (currentTab === 'state') {
+        await Promise.all([loadStreamsTable(), loadBundlesTable(), loadEventsTable()]);
+      } else if (currentTab === 'routes') {
+        renderRoutesCrudTable();
+      } else if (currentTab === 'settings' && !loadedConfig) {
+        await loadConfigIntoForm();
+      } else if (currentTab === 'backup') {
+        renderDbMaintenanceStats();
+        await loadConfigHistoryTable();
+      }
+    } catch (err) {
+      console.warn(err);
+    }
+  }
+
+  async function fetchAndRenderOverview() {
+    const ov = await apiFetch('/api/overview');
+    latestOverview = ov;
+    const eng = ov.engine;
+    const live = ov.live;
+    const tel = ov.telemetry;
+    const cnt = tel.counters;
+    const sync = tel.sync_state;
+
+    nextSyncAtMs = eng.engine_running ? (sync.next_sync_at_ms || 0) : 0;
+
+    document.getElementById('hdr-node-badge').textContent = `节点: ${eng.node_id} → [${eng.peer_nodes.join(', ')}]`;
+    const engBadge = document.getElementById('hdr-engine-badge');
+    if (eng.engine_error) {
+      engBadge.className = 'badge badge-err';
+      engBadge.textContent = '引擎异常';
+    } else if (eng.engine_running) {
+      engBadge.className = 'badge badge-ok';
+      engBadge.textContent = '运行中';
+    } else if (!eng.configured) {
+      engBadge.className = 'badge badge-warn';
+      engBadge.textContent = '待初始化配置';
+    } else {
+      engBadge.className = 'badge badge-warn';
+      engBadge.textContent = '已暂停';
+    }
+
+    document.getElementById('hdr-ws-badge').textContent = `${eng.ws_tls_enabled ? 'WSS' : 'WS'}: ${eng.ws_listen_addr}`;
+    document.getElementById('btn-toggle-svc').textContent = eng.service_enabled ? '暂停代理服务' : '启动代理服务';
+
+    document.getElementById('unconfigured-banner').classList.toggle('hidden', eng.configured);
+    const errBanner = document.getElementById('engine-err-banner');
+    if (eng.engine_error) {
+      document.getElementById('engine-err-text').textContent = eng.engine_error;
+      errBanner.classList.remove('hidden');
+    } else {
+      errBanner.classList.add('hidden');
+    }
+
+    // KPI Cards
+    const activeStreams = live.active_entry_streams + live.active_exit_streams;
+    document.getElementById('kpi-active').textContent = `${live.active_ws_sessions} / ${activeStreams}`;
+    document.getElementById('kpi-active-sub').textContent =
+      `鉴权通过: ${cnt.total_ws_auth_ok} · 失败/源拦截: ${cnt.total_ws_auth_err + cnt.total_ws_source_blocked}`;
+
+    document.getElementById('kpi-bytes').textContent = `${fmtBytes(cnt.total_bytes_up)} / ${fmtBytes(cnt.total_bytes_down)}`;
+    document.getElementById('kpi-bytes-sub').textContent =
+      `总吞吐: ${fmtBytes(cnt.total_bytes_up + cnt.total_bytes_down)} (SQLite 持久化)`;
+
+    document.getElementById('kpi-streams').textContent = `${cnt.total_streams_opened} 条请求`;
+    document.getElementById('kpi-streams-sub').textContent =
+      `完成: ${cnt.total_streams_completed} · 失败: ${cnt.total_streams_failed} · 拦截: ${cnt.total_streams_rejected}`;
+
+    document.getElementById('kpi-bundles').textContent = `${cnt.total_bundles_sent} 发 / ${cnt.total_bundles_received} 收`;
+    document.getElementById('kpi-bundles-sub').textContent =
+      `附件: ↑${fmtBytes(cnt.total_attachment_bytes_sent)} ↓${fmtBytes(cnt.total_attachment_bytes_received)}`;
+
+    document.getElementById('kpi-arq').textContent = `${live.outbox_total_frames} 待发 / ${live.in_flight_bundles} 在途`;
+    const rttText = cnt.avg_ack_rtt_ms !== null ? `${(cnt.avg_ack_rtt_ms / 1000).toFixed(1)}s` : '-';
+    document.getElementById('kpi-arq-sub').textContent =
+      `已确认: ${cnt.total_bundles_acked} · 重传: ${cnt.total_bundles_retransmitted} · 平均RTT: ${rttText}`;
+
+    document.getElementById('kpi-sync').textContent = `${eng.mail_driver.toUpperCase()} · UID ${sync.last_seen_uid}`;
+    document.getElementById('kpi-sync-sub').textContent =
+      `周期成功: ${sync.success_cycles} · 错误: ${sync.error_cycles} · GC清理: ${sync.drafts_gc_deleted_total}`;
+
+    document.getElementById('ov-meta-line').textContent =
+      `运行时长: ${fmtUptime(eng.uptime_secs)} · 邮箱总线: ${eng.mail_target_desc} (${eng.poll_interval_secs}s 轮询) · SQLite: ${tel.db_stats.sqlite_path} (${fmtBytes(tel.db_stats.file_size_bytes + tel.db_stats.wal_size_bytes)}) · 配置版本 v${eng.revision}`;
+
+    renderTimeseriesSvg(tel.timeseries || []);
+    renderOverviewRoutesTable(ov.routes || [], tel.route_stats || [], eng.node_id);
+    renderLiveStateTables(live);
+  }
+
+  function renderTimeseriesSvg(points) {
+    const box = document.getElementById('timeseries-chart');
+    if (!points.length) {
+      box.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px;">暂无流量时序采样数据，发起代理访问或草稿箱同步后将自动绘制趋势曲线</div>`;
+      return;
+    }
+    const W = 920, H = 165, padL = 58, padR = 16, padT = 12, padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    let maxVal = 1024;
+    points.forEach(p => {
+      const proxyBytes = (p.bytes_up || 0) + (p.bytes_down || 0);
+      const attBytes = (p.attachment_bytes_sent || 0) + (p.attachment_bytes_received || 0);
+      if (proxyBytes > maxVal) maxVal = proxyBytes;
+      if (attBytes > maxVal) maxVal = attBytes;
+    });
+
+    const n = points.length;
+    const stepX = n > 1 ? plotW / (n - 1) : plotW;
+    const barW = Math.max(4, Math.min(18, (plotW / Math.max(n, 1)) * 0.58));
+
+    let bars = '';
+    let attPath = '';
+    let labels = '';
+
+    points.forEach((p, i) => {
+      const x = n > 1 ? padL + i * stepX : padL + plotW / 2;
+      const proxyVal = (p.bytes_up || 0) + (p.bytes_down || 0);
+      const attVal = (p.attachment_bytes_sent || 0) + (p.attachment_bytes_received || 0);
+      const hProxy = (proxyVal / maxVal) * plotH;
+      const yProxy = padT + plotH - hProxy;
+      const yAtt = padT + plotH - (attVal / maxVal) * plotH;
+
+      bars += `<rect x="${(x - barW/2).toFixed(1)}" y="${yProxy.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, hProxy).toFixed(1)}" rx="2" fill="rgba(59,130,246,0.65)"><title>${fmtTime(p.bucket_start_ms)} 代理流量: ${fmtBytes(proxyVal)}</title></rect>`;
+      attPath += (i === 0 ? 'M' : 'L') + `${x.toFixed(1)},${yAtt.toFixed(1)} `;
+
+      if (i === 0 || i === n - 1 || (n > 6 && i % Math.ceil(n / 6) === 0)) {
+        const d = new Date(p.bucket_start_ms);
+        const hm = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+        labels += `<text x="${x.toFixed(1)}" y="${H - 6}" fill="#64748b" font-size="10.5" text-anchor="middle" font-family="monospace">${hm}</text>`;
+      }
+    });
+
+    box.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">
+        <line x1="${padL}" y1="${padT}" x2="${W-padR}" y2="${padT}" stroke="#1e293b" stroke-dasharray="3,3"/>
+        <line x1="${padL}" y1="${padT + plotH/2}" x2="${W-padR}" y2="${padT + plotH/2}" stroke="#1e293b" stroke-dasharray="3,3"/>
+        <line x1="${padL}" y1="${padT + plotH}" x2="${W-padR}" y2="${padT + plotH}" stroke="#334155"/>
+        <text x="${padL - 6}" y="${padT + 9}" fill="#64748b" font-size="10" text-anchor="end" font-family="monospace">${fmtBytes(maxVal)}</text>
+        <text x="${padL - 6}" y="${padT + plotH/2 + 4}" fill="#64748b" font-size="10" text-anchor="end" font-family="monospace">${fmtBytes(maxVal/2)}</text>
+        <text x="${padL - 6}" y="${padT + plotH}" fill="#64748b" font-size="10" text-anchor="end" font-family="monospace">0 B</text>
+        ${bars}
+        <path d="${attPath}" fill="none" stroke="#10b981" stroke-width="2.2"/>
+        ${labels}
+      </svg>`;
+  }
+
+  function renderOverviewRoutesTable(routes, routeStats, localNode) {
+    const statMap = {};
+    routeStats.forEach(s => { statMap[s.codename] = s; });
+    const tbody = document.getElementById('ov-routes-tbody');
+    if (!routes.length) {
+      tbody.innerHTML = `<tr><td colspan="9" class="empty-row">尚未配置任何目标路由</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = routes.map(r => {
+      const st = statMap[r.codename] || { streams_opened:0, streams_completed:0, streams_failed:0, streams_rejected:0, bytes_up:0, bytes_down:0, last_active_ms:0 };
+      const isLocal = r.owner_node === localNode;
+      const portsText = (r.ports && r.ports.length) ? `[${r.ports.join(', ')}]` : 'ANY (不限目标端口)';
+      return `<tr>
+        <td class="mono" style="font-weight:700;color:#93c5fd;">${esc(r.codename)}</td>
+        <td><span class="badge ${isLocal ? 'badge-ok' : 'badge-info'}">${esc(r.owner_node)} (${isLocal ? '本机出口' : '对端出口'})</span></td>
+        <td class="mono">${esc(r.client_ip)} : <span style="color:#fbbf24;">${esc(portsText)}</span></td>
+        <td>${r.enabled ? '<span class="badge badge-ok">启用</span>' : '<span class="badge badge-dim">已禁用</span>'}</td>
+        <td class="mono">${st.streams_opened} / ${st.streams_completed}</td>
+        <td class="mono">${st.streams_failed} / <span style="color:${st.streams_rejected>0?'#f87171':'inherit'}">${st.streams_rejected}</span></td>
+        <td class="mono">${fmtBytes(st.bytes_up)}</td>
+        <td class="mono">${fmtBytes(st.bytes_down)}</td>
+        <td class="mono" style="color:var(--text-dim);">${fmtTime(st.last_active_ms)}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderLiveStateTables(live) {
+    document.getElementById('st-ws-count').textContent = `${live.active_ws_sessions} 在线`;
+    const wsTbody = document.getElementById('st-ws-tbody');
+    if (!live.ws_sessions || !live.ws_sessions.length) {
+      wsTbody.innerHTML = `<tr><td colspan="5" class="empty-row">当前无在线 WebSocket 发送客户端</td></tr>`;
+    } else {
+      wsTbody.innerHTML = live.ws_sessions.map(s => `<tr>
+        <td class="mono">#${s.session_id}</td>
+        <td class="mono" style="color:#93c5fd;font-weight:600;">${esc(s.source_id)}</td>
+        <td class="mono">${esc(s.peer_addr)}</td>
+        <td class="mono">${s.active_streams}</td>
+        <td class="mono">${fmtTime(s.connected_at_ms)}</td>
+      </tr>`).join('');
+    }
+
+    document.getElementById('st-outbox-summary').textContent = `${live.outbox_total_frames} 帧 / ${live.outbox_total_acks} ACK`;
+    const obTbody = document.getElementById('st-outbox-tbody');
+    if (!live.peer_outboxes || !live.peer_outboxes.length) {
+      obTbody.innerHTML = `<tr><td colspan="4" class="empty-row">无对端节点缓冲队列</td></tr>`;
+    } else {
+      obTbody.innerHTML = live.peer_outboxes.map(o => `<tr>
+        <td class="mono" style="font-weight:600;">${esc(o.peer_node)}</td>
+        <td class="mono">${o.pending_frames}</td>
+        <td class="mono">${o.pending_acks}</td>
+        <td class="mono">${fmtBytes(o.pending_payload_bytes)}</td>
+      </tr>`).join('');
+    }
+  }
+
+  function statusBadgeHtml(st) {
+    const map = {
+      'QUEUED': 'badge-warn',
+      'APPENDED': 'badge-info',
+      'PEER_ACKED': 'badge-info',
+      'CONNECTED': 'badge-ok',
+      'COMPLETED': 'badge-ok',
+      'IN_FLIGHT': 'badge-warn',
+      'ACKED': 'badge-ok',
+      'CONSUMED': 'badge-ok',
+      'ACK_ONLY_SENT': 'badge-dim',
+      'FAILED': 'badge-err',
+      'REJECTED': 'badge-err',
+      'EXPIRED': 'badge-err'
+    };
+    return `<span class="badge ${map[st] || 'badge-dim'}">${esc(st)}</span>`;
+  }
+
+  function setStreamFilter(val, btn) {
+    streamFilter = val;
+    btn.parentElement.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    loadStreamsTable();
+  }
+
+  async function loadStreamsTable() {
+    const res = await apiFetch(`/api/streams?status=${encodeURIComponent(streamFilter)}&limit=120`);
+    const tbody = document.getElementById('st-streams-tbody');
+    if (!res.streams || !res.streams.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">暂无匹配的代理数据流记录</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = res.streams.map(s => `<tr>
+      <td class="mono" title="${esc(s.stream_id)}">${esc(s.stream_id.slice(0, 12))}…</td>
+      <td><span class="badge badge-dim">${esc(s.mode)}</span></td>
+      <td class="mono">${esc(s.src_identity)} <span style="color:var(--text-muted)">(${esc(s.client_addr)})</span></td>
+      <td class="mono" style="font-weight:600;color:#93c5fd;">${esc(s.dst_codename)}:${s.dst_port}</td>
+      <td>${statusBadgeHtml(s.status)}</td>
+      <td class="mono">↑${fmtBytes(s.bytes_up)} / ↓${fmtBytes(s.bytes_down)}</td>
+      <td class="mono">${fmtTime(s.opened_at_ms)}</td>
+      <td style="color:${s.error_detail ? '#fca5a5' : 'var(--text-muted)'};max-width:290px;word-break:break-word;">${esc(s.error_detail || (s.target_host ? '目标 ' + s.target_host : '-'))}</td>
+    </tr>`).join('');
+  }
+
+  function setBundleFilter(val, btn) {
+    bundleFilter = val;
+    btn.parentElement.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    loadBundlesTable();
+  }
+
+  async function loadBundlesTable() {
+    const res = await apiFetch(`/api/bundles?state=${encodeURIComponent(bundleFilter)}&limit=100`);
+    const tbody = document.getElementById('st-bundles-tbody');
+    if (!res.bundles || !res.bundles.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">暂无草稿箱加密附件包记录</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = res.bundles.map(b => `<tr>
+      <td class="mono" title="${esc(b.bundle_id)}">${esc(b.bundle_id.slice(0, 12))}…</td>
+      <td><span class="badge ${b.direction==='OUTBOUND'?'badge-info':'badge-ok'}">${b.direction==='OUTBOUND'?'发送出站':'接收入站'}</span></td>
+      <td class="mono">${esc(b.src_node)} → ${esc(b.dst_node)}</td>
+      <td>${statusBadgeHtml(b.state)}</td>
+      <td class="mono">${b.frame_count} 帧 / ${b.ack_count} ACK</td>
+      <td class="mono">${fmtBytes(b.attachment_bytes)}</td>
+      <td class="mono">${b.retries}</td>
+      <td class="mono">${fmtTime(b.last_sent_at_ms)}</td>
+    </tr>`).join('');
+  }
+
+  function setEventFilter(val, btn) {
+    eventFilter = val;
+    btn.parentElement.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    loadEventsTable();
+  }
+
+  async function loadEventsTable() {
+    const res = await apiFetch(`/api/events?category=${encodeURIComponent(eventFilter)}&limit=120`);
+    const tbody = document.getElementById('st-events-tbody');
+    if (!res.events || !res.events.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-row">暂无运行或安全审计事件</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = res.events.map(ev => {
+      const lvCls = (ev.level === 'ERROR' || ev.level === 'SECURITY') ? 'badge-err' : (ev.level === 'WARN' ? 'badge-warn' : 'badge-ok');
+      return `<tr>
+        <td class="mono">${fmtTime(ev.ts_ms)}</td>
+        <td><span class="badge ${lvCls}">${esc(ev.level)}</span></td>
+        <td><span class="badge badge-dim">${esc(ev.category)}</span></td>
+        <td>${esc(ev.summary)}</td>
+        <td class="mono" style="color:var(--text-dim);font-size:12px;">${esc(ev.detail || '-')}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  // ==================== ROUTES CRUD ====================
+  function renderRoutesCrudTable() {
+    const routes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
+    const localNode = (latestOverview && latestOverview.engine && latestOverview.engine.node_id) || '';
+    const tbody = document.getElementById('routes-crud-tbody');
+    if (!routes.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">尚未配置任何目标路由，请点击右上角“+ 新增目标路由”</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = routes.map((r, idx) => {
+      const portsText = (r.ports && r.ports.length) ? r.ports.join(', ') : '不限制目标端口';
+      const srcParts = [];
+      if (r.source_ips && r.source_ips.length) srcParts.push('IP: ' + r.source_ips.join(','));
+      if (r.source_ports && r.source_ports.length) srcParts.push('源端口: ' + r.source_ports.join(','));
+      if (r.allowed_sources && r.allowed_sources.length) srcParts.push('身份: ' + r.allowed_sources.join(','));
+      const srcText = srcParts.length ? srcParts.join(' | ') : '不限制来源';
+      const isLocal = r.owner_node === localNode;
+      return `<tr>
+        <td class="mono" style="font-weight:700;color:#93c5fd;">${esc(r.codename)}</td>
+        <td><span class="badge ${isLocal?'badge-ok':'badge-info'}">${esc(r.owner_node)}</span></td>
+        <td class="mono">${esc(r.client_ip)}</td>
+        <td class="mono" style="color:#fbbf24;">${esc(portsText)}</td>
+        <td class="mono" style="font-size:12px;color:var(--text-dim);">${esc(srcText)}</td>
+        <td>${esc(r.description || '-')}</td>
+        <td>${r.enabled ? '<span class="badge badge-ok">启用</span>' : '<span class="badge badge-dim">禁用</span>'}</td>
+        <td>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm" onclick="openRouteModal(${idx})">编辑</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteRoute('${esc(r.codename)}')">删除</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  function openRouteModal(idx) {
+    const routes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
+    const defaultOwner = (latestOverview && latestOverview.engine && latestOverview.engine.node_id) || 'server_a';
+    if (idx === null || !routes[idx]) {
+      document.getElementById('route-modal-title').textContent = '新增目标路由';
+      document.getElementById('rm-orig-codename').value = '';
+      document.getElementById('rm-codename').value = '';
+      document.getElementById('rm-owner').value = defaultOwner;
+      document.getElementById('rm-host').value = 'localhost';
+      document.getElementById('rm-ports').value = '';
+      document.getElementById('rm-desc').value = '';
+      document.getElementById('rm-sips').value = '';
+      document.getElementById('rm-sports').value = '';
+      document.getElementById('rm-asrc').value = '';
+      document.getElementById('rm-enabled').checked = true;
+    } else {
+      const r = routes[idx];
+      document.getElementById('route-modal-title').textContent = `编辑目标路由: ${r.codename}`;
+      document.getElementById('rm-orig-codename').value = r.codename;
+      document.getElementById('rm-codename').value = r.codename;
+      document.getElementById('rm-owner').value = r.owner_node;
+      document.getElementById('rm-host').value = r.client_ip;
+      document.getElementById('rm-ports').value = (r.ports || []).join(', ');
+      document.getElementById('rm-desc').value = r.description || '';
+      document.getElementById('rm-sips').value = (r.source_ips || []).join(', ');
+      document.getElementById('rm-sports').value = (r.source_ports || []).join(', ');
+      document.getElementById('rm-asrc').value = (r.allowed_sources || []).join(', ');
+      document.getElementById('rm-enabled').checked = r.enabled !== false;
+    }
+    document.getElementById('route-modal-backdrop').classList.remove('hidden');
+  }
+
+  function closeRouteModal() {
+    document.getElementById('route-modal-backdrop').classList.add('hidden');
+  }
+
+  function parseOptionalPortList(raw) {
+    const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+    if (!items.length) return null;
+    const nums = items.map(s => {
+      const n = Number(s);
+      if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error(`无效端口号: ${s}`);
+      return n;
+    });
+    return nums;
+  }
+
+  function parseOptionalStrList(raw) {
+    const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+    return items.length ? items : null;
+  }
+
+  async function saveRouteFromModal() {
+    try {
+      const orig = document.getElementById('rm-orig-codename').value.trim() || null;
+      const route = {
+        codename: document.getElementById('rm-codename').value.trim(),
+        owner_node: document.getElementById('rm-owner').value.trim(),
+        client_ip: document.getElementById('rm-host').value.trim(),
+        ports: parseOptionalPortList(document.getElementById('rm-ports').value),
+        source_ips: parseOptionalStrList(document.getElementById('rm-sips').value),
+        source_ports: parseOptionalPortList(document.getElementById('rm-sports').value),
+        allowed_sources: parseOptionalStrList(document.getElementById('rm-asrc').value),
+        description: document.getElementById('rm-desc').value.trim(),
+        enabled: document.getElementById('rm-enabled').checked
+      };
+      const res = await apiFetch('/api/routes', {
+        method: 'POST',
+        body: { route, original_codename: orig }
+      });
+      loadedConfig = res.stored.config;
+      closeRouteModal();
+      await fetchAndRenderOverview();
+      renderRoutesCrudTable();
+      showToast(`目标路由 ${route.codename} 已保存至 SQLite 并热生效`);
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  async function deleteRoute(codename) {
+    if (!confirm(`确定要删除目标路由 '${codename}' 吗？`)) return;
+    try {
+      const res = await apiFetch(`/api/routes/${encodeURIComponent(codename)}`, { method: 'DELETE' });
+      loadedConfig = res.stored.config;
+      await fetchAndRenderOverview();
+      renderRoutesCrudTable();
+      showToast(`已删除目标路由 ${codename}`);
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  // ==================== FULL SETTINGS FORM ====================
+  function updateMailDriverFields() {
+    const isImap = document.getElementById('cfg-mail-driver').value === 'imap';
+    document.querySelectorAll('.field-imap').forEach(el => el.classList.toggle('hidden', !isImap));
+    document.querySelectorAll('.field-dir').forEach(el => el.classList.toggle('hidden', isImap));
+  }
+
+  async function loadConfigIntoForm() {
+    const res = await apiFetch('/api/config');
+    const st = res.stored;
+    const c = st.config;
+    loadedConfig = c;
+
+    document.getElementById('cfg-rev-badge').textContent = `SQLite 配置版本 v${st.revision}`;
+    document.getElementById('boot-web-addr').textContent = res.bootstrap.web_listen_addr;
+    document.getElementById('boot-db-path').textContent = res.bootstrap.sqlite_path;
+
+    document.getElementById('cfg-enabled').checked = !!c.enabled;
+    document.getElementById('cfg-node-id').value = c.node.node_id || '';
+    document.getElementById('cfg-peer-nodes').value = (c.node.peer_nodes || []).join(', ');
+    document.getElementById('cfg-localhost-alias').value = c.node.localhost_alias || '';
+
+    document.getElementById('cfg-ws-addr').value = c.ws.listen_addr || '0.0.0.0:36001';
+    document.getElementById('cfg-ws-token').value = c.ws.auth_token || '';
+    document.getElementById('cfg-ws-timeout').value = c.ws.handshake_timeout_secs || 10;
+    document.getElementById('cfg-ws-max-frame').value = c.ws.max_ws_frame_bytes || 134217728;
+    document.getElementById('cfg-ws-sips').value = (c.ws.source_ips || []).join(', ');
+    document.getElementById('cfg-ws-sports').value = (c.ws.source_ports || []).join(', ');
+    document.getElementById('cfg-ws-cert').value = c.ws.tls_cert_path || '';
+    document.getElementById('cfg-ws-key').value = c.ws.tls_key_path || '';
+
+    document.getElementById('cfg-mail-driver').value = c.mail.driver || 'imap';
+    document.getElementById('cfg-imap-host').value = c.mail.imap_host || '';
+    document.getElementById('cfg-imap-port').value = c.mail.imap_port || 993;
+    document.getElementById('cfg-imap-user').value = c.mail.imap_user || '';
+    document.getElementById('cfg-imap-pwd').value = c.mail.imap_password || '';
+    document.getElementById('cfg-drafts-folder').value = c.mail.drafts_folder || 'Drafts';
+    document.getElementById('cfg-accept-invalid-certs').checked = !!c.mail.accept_invalid_certs;
+    document.getElementById('cfg-mock-dir').value = c.mail.mock_dir_path || './.mock_drafts';
+    document.getElementById('cfg-psk-hex').value = c.mail.psk_hex || '';
+    document.getElementById('cfg-poll-secs').value = c.mail.poll_interval_secs || 60;
+    document.getElementById('cfg-jitter-secs').value = c.mail.poll_jitter_secs ?? 5;
+    document.getElementById('cfg-max-att').value = c.mail.max_attachment_bytes || 47185920;
+    document.getElementById('cfg-max-frag').value = c.mail.max_fragment_bytes || 46137344;
+    document.getElementById('cfg-ack-timeout').value = c.mail.ack_timeout_secs || 180;
+    document.getElementById('cfg-max-retries').value = c.mail.max_retries ?? 3;
+    document.getElementById('cfg-proxy-conn-timeout').value = c.mail.proxy_connect_timeout_secs || 15;
+    document.getElementById('cfg-proxy-init-wait').value = c.mail.proxy_initial_wait_ms || 600;
+    document.getElementById('cfg-proxy-idle').value = c.mail.proxy_session_idle_secs || 300;
+    document.getElementById('cfg-draft-ttl').value = c.mail.draft_ttl_secs || 86400;
+
+    updateMailDriverFields();
+  }
+
+  function collectMailConfigFromForm() {
+    return {
+      driver: document.getElementById('cfg-mail-driver').value,
+      imap_host: document.getElementById('cfg-imap-host').value.trim(),
+      imap_port: Number(document.getElementById('cfg-imap-port').value || 993),
+      imap_user: document.getElementById('cfg-imap-user').value.trim(),
+      imap_password: document.getElementById('cfg-imap-pwd').value,
+      drafts_folder: document.getElementById('cfg-drafts-folder').value.trim() || 'Drafts',
+      accept_invalid_certs: document.getElementById('cfg-accept-invalid-certs').checked,
+      mock_dir_path: document.getElementById('cfg-mock-dir').value.trim() || './.mock_drafts',
+      poll_interval_secs: Number(document.getElementById('cfg-poll-secs').value || 60),
+      poll_jitter_secs: Number(document.getElementById('cfg-jitter-secs').value || 0),
+      psk_hex: document.getElementById('cfg-psk-hex').value.trim(),
+      max_attachment_bytes: Number(document.getElementById('cfg-max-att').value || 47185920),
+      max_fragment_bytes: Number(document.getElementById('cfg-max-frag').value || 46137344),
+      ack_timeout_secs: Number(document.getElementById('cfg-ack-timeout').value || 180),
+      max_retries: Number(document.getElementById('cfg-max-retries').value || 3),
+      draft_ttl_secs: Number(document.getElementById('cfg-draft-ttl').value || 86400),
+      reassembly_timeout_secs: 600,
+      dedup_window_size: (loadedConfig && loadedConfig.mail && loadedConfig.mail.dedup_window_size) || 4096,
+      proxy_connect_timeout_secs: Number(document.getElementById('cfg-proxy-conn-timeout').value || 15),
+      proxy_initial_wait_ms: Number(document.getElementById('cfg-proxy-init-wait').value || 600),
+      proxy_session_idle_secs: Number(document.getElementById('cfg-proxy-idle').value || 300)
+    };
+  }
+
+  async function saveFullConfig() {
+    try {
+      const currentRoutes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
+      const payload = {
+        enabled: document.getElementById('cfg-enabled').checked,
+        node: {
+          node_id: document.getElementById('cfg-node-id').value.trim(),
+          peer_nodes: parseOptionalStrList(document.getElementById('cfg-peer-nodes').value) || [],
+          localhost_alias: document.getElementById('cfg-localhost-alias').value.trim() || null
+        },
+        ws: {
+          listen_addr: document.getElementById('cfg-ws-addr').value.trim(),
+          auth_token: document.getElementById('cfg-ws-token').value.trim(),
+          tls_cert_path: document.getElementById('cfg-ws-cert').value.trim() || null,
+          tls_key_path: document.getElementById('cfg-ws-key').value.trim() || null,
+          source_ips: parseOptionalStrList(document.getElementById('cfg-ws-sips').value),
+          source_ports: parseOptionalPortList(document.getElementById('cfg-ws-sports').value),
+          handshake_timeout_secs: Number(document.getElementById('cfg-ws-timeout').value || 10),
+          offline_queue_limit: 256,
+          max_ws_frame_bytes: Number(document.getElementById('cfg-ws-max-frame').value || 134217728)
+        },
+        mail: collectMailConfigFromForm(),
+        routes: currentRoutes
+      };
+
+      const res = await apiFetch('/api/config', { method: 'PUT', body: payload });
+      loadedConfig = res.stored.config;
+      document.getElementById('cfg-rev-badge').textContent = `SQLite 配置版本 v${res.stored.revision}`;
+      await fetchAndRenderOverview();
+      showToast(`配置已保存至 SQLite (版本 v${res.stored.revision}) 并完成热生效`);
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  async function testMailConnection() {
+    const btn = document.getElementById('btn-test-mail');
+    btn.disabled = true;
+    btn.textContent = '正在连接测试...';
+    try {
+      const res = await apiFetch('/api/actions/test-mail', {
+        method: 'POST',
+        body: collectMailConfigFromForm()
+      });
+      showToast(res.message, true);
+    } catch (err) {
+      showToast('邮箱连通性测试失败: ' + err.message, false);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '测试邮箱连通性';
+    }
+  }
+
+  async function triggerSyncNow() {
+    try {
+      const res = await apiFetch('/api/actions/sync-now', { method: 'POST' });
+      showToast(res.message);
+      setTimeout(fetchAndRenderOverview, 900);
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  async function toggleServiceRunning() {
+    const wantEnable = !(latestOverview && latestOverview.engine && latestOverview.engine.service_enabled);
+    try {
+      const res = await apiFetch('/api/actions/toggle-service', {
+        method: 'POST',
+        body: { enabled: wantEnable }
+      });
+      loadedConfig = res.stored.config;
+      document.getElementById('cfg-enabled').checked = !!loadedConfig.enabled;
+      await fetchAndRenderOverview();
+      showToast(wantEnable ? '代理与草稿箱同步引擎已启动' : '代理与草稿箱同步引擎已暂停');
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  function toggleInputType(id) {
+    const el = document.getElementById(id);
+    el.type = el.type === 'password' ? 'text' : 'password';
+  }
+
+  async function generateHexInto(id, numBytes) {
+    try {
+      const res = await apiFetch('/api/actions/generate-secret', { method: 'POST', body: { bytes: numBytes } });
+      const el = document.getElementById(id);
+      el.value = res.hex;
+      el.type = 'text';
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  function copyFieldValue(id) {
+    const val = document.getElementById(id).value;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(val).then(() => showToast('已复制到剪贴板'));
+    }
+  }
+
+  // ==================== IMPORT / EXPORT & SQLITE ====================
+  function downloadConfigExport(fmt, peer) {
+    window.location.href = `/api/config/export?format=${encodeURIComponent(fmt)}&peer=${peer ? 'true' : 'false'}`;
+  }
+
+  function handleImportFileChosen(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      document.getElementById('import-textarea').value = reader.result || '';
+      showToast(`已载入文件 ${file.name} (${fmtBytes(file.size)})，可先校验预览或直接确认导入`);
+    };
+    reader.readAsText(file, 'utf-8');
+    input.value = '';
+  }
+
+  async function submitConfigImport(dryRun) {
+    const content = document.getElementById('import-textarea').value;
+    const enableAfter = document.getElementById('import-enable-chk').checked;
+    const box = document.getElementById('import-preview-box');
+    try {
+      const res = await apiFetch('/api/config/import', {
+        method: 'POST',
+        body: { format: 'auto', content, enable_after_import: enableAfter, dry_run: dryRun }
+      });
+      if (dryRun) {
+        const p = res.preview;
+        box.classList.remove('hidden');
+        box.innerHTML = `<span style="color:#34d399;font-weight:700;">✓ 配置校验通过 (识别格式: ${esc(res.detected_format.toUpperCase())})</span><br/>` +
+          `节点: ${esc(p.node.node_id)} → 对端: [${esc(p.node.peer_nodes.join(', '))}] | WS监听: ${esc(p.ws.listen_addr)} | 邮件驱动: ${esc(p.mail.driver)} | 路由条数: ${p.routes.length} 条 | 导入后启用: ${p.enabled}`;
+        showToast('配置语法与字段校验通过');
+      } else {
+        box.classList.add('hidden');
+        await loadConfigIntoForm();
+        await fetchAndRenderOverview();
+        await loadConfigHistoryTable();
+        showToast(`配置导入成功 (格式: ${res.detected_format.toUpperCase()}, 版本 v${res.stored.revision})`);
+      }
+    } catch (err) {
+      box.classList.remove('hidden');
+      box.innerHTML = `<span style="color:#f87171;">✗ 校验/导入失败：${esc(err.message)}</span>`;
+      showToast(err.message, false);
+    }
+  }
+
+  function renderDbMaintenanceStats() {
+    if (!latestOverview || !latestOverview.telemetry) return;
+    const s = latestOverview.telemetry.db_stats;
+    document.getElementById('db-path-label').textContent = `SQLite 文件路径: ${s.sqlite_path}`;
+    const items = [
+      ['主数据库大小', fmtBytes(s.file_size_bytes)],
+      ['WAL 日志大小', fmtBytes(s.wal_size_bytes)],
+      ['目标路由行数 (routes)', s.routes_rows],
+      ['代理流记录数 (proxy_streams)', s.streams_rows],
+      ['邮件附件账本 (mail_bundles)', s.bundles_rows],
+      ['幂等去重窗口 (seen_bundles)', s.seen_bundles_rows],
+      ['时序采样桶数 (timeseries)', s.timeseries_rows],
+      ['审计日志条数 (event_logs)', s.events_rows]
+    ];
+    document.getElementById('db-stats-grid').innerHTML = items.map(([k, v]) =>
+      `<div style="padding:8px 10px;background:var(--bg-input);border-radius:7px;border:1px solid var(--border);"><div style="color:var(--text-dim);font-size:11.5px;">${esc(k)}</div><div style="font-weight:700;color:#f1f5f9;">${esc(v)}</div></div>`
+    ).join('');
+  }
+
+  async function loadConfigHistoryTable() {
+    const res = await apiFetch('/api/events?category=CONFIG&limit=30');
+    const tbody = document.getElementById('cfg-history-tbody');
+    const list = res.history || [];
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-row">暂无配置变更记录</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list.map(h => `<tr>
+      <td class="mono">v${h.revision}</td>
+      <td><span class="badge badge-info">${esc(h.action)}</span></td>
+      <td class="mono">${esc(h.node_id)}</td>
+      <td class="mono">${h.routes_count}</td>
+      <td class="mono">${esc(h.actor_ip)}</td>
+      <td class="mono">${fmtTime(h.created_at_ms)}</td>
+    </tr>`).join('');
+  }
+
+  async function pruneDatabase(resetCounters) {
+    const msg = resetCounters
+      ? '确定要清零所有累计流量与统计计数器，并压缩 SQLite 数据库吗？'
+      : '确定要清理旧的历史已完成代理流与日志，并执行 SQLite VACUUM 压缩吗？';
+    if (!confirm(msg)) return;
+    try {
+      await apiFetch('/api/actions/prune', {
+        method: 'POST',
+        body: { keep_streams: 200, keep_events: 200, reset_counters: resetCounters }
+      });
+      await fetchAndRenderOverview();
+      renderDbMaintenanceStats();
+      showToast(resetCounters ? '统计计数已重置并完成 SQLite 压缩' : '历史数据清理与 SQLite 压缩完成');
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+
+  // Live 1s countdown ticker & 3s data refresh
+  setInterval(() => {
+    const el = document.getElementById('hdr-sync-countdown');
+    if (!nextSyncAtMs || nextSyncAtMs <= 0) {
+      el.textContent = '同步: 待机';
+    } else {
+      const rem = Math.max(0, Math.ceil((nextSyncAtMs - Date.now()) / 1000));
+      el.textContent = rem > 0 ? `下次草稿同步: ${rem}s` : '正在同步草稿箱...';
+    }
+  }, 1000);
+
+  setInterval(() => {
+    const chk = document.getElementById('auto-refresh-chk');
+    if (!chk || !chk.checked) return;
+    if (!document.getElementById('login-view').classList.contains('hidden')) return;
+    if (!document.getElementById('route-modal-backdrop').classList.contains('hidden')) return;
+    if (currentTab === 'overview' || currentTab === 'state') {
+      refreshCurrentTab();
+    }
+  }, 3000);
+
+  // Initial boot check
+  (async function init() {
+    try {
+      const st = await fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json());
+      if (st && st.authenticated) {
+        showAppScreen();
+        await loadConfigIntoForm();
+        await refreshCurrentTab();
+      } else {
+        showLoginScreen();
+      }
+    } catch (_) {
+      showLoginScreen();
+    }
+  })();
+</script>
+</body>
+</html>

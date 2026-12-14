@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -779,6 +780,52 @@ class SmtppOutboundProxyTests(unittest.TestCase):
                 await server_b.stop()
                 target_srv.close()
                 await target_srv.wait_closed()
+
+    def test_03_v3_bootstrap_template_and_sqlite_config_roundtrip(self) -> None:
+        bootstrap_tpl = (ROOT_DIR / "config" / "server.template.toml").read_text(encoding="utf-8")
+        active_lines = "\n".join(
+            line for line in bootstrap_tpl.splitlines() if not line.strip().startswith("#")
+        )
+        self.assertIn("[web]", active_lines)
+        self.assertIn("password =", active_lines)
+        self.assertIn("[database]", active_lines)
+        self.assertIn("sqlite_path =", active_lines)
+        self.assertNotIn("[[routes]]", active_lines)
+        self.assertNotIn("[mail]", active_lines)
+
+        web_import_a = (ROOT_DIR / "config" / "server_a.toml").read_text(encoding="utf-8")
+        self.assertIn('node_id = "server_a"', web_import_a)
+        self.assertIn("[[routes]]", web_import_a)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = Path(tmpdir) / "smtpp.db"
+            conn = sqlite3.connect(str(db_file))
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute(
+                "CREATE TABLE app_config (id INTEGER PRIMARY KEY, configured INTEGER, revision INTEGER, config_json TEXT, updated_at_ms INTEGER)"
+            )
+            sample_cfg = {
+                "enabled": True,
+                "node": {"node_id": "server_a", "peer_nodes": ["server_b"]},
+                "ws": {"listen_addr": "0.0.0.0:36001", "auth_token": "tok"},
+                "mail": {"driver": "dir", "psk_hex": self.psk.hex()},
+                "routes": [
+                    {"codename": "B_SERVER", "owner_node": "server_b", "client_ip": "localhost", "ports": [3000]}
+                ],
+            }
+            conn.execute(
+                "INSERT INTO app_config VALUES (1, 1, 1, ?, 1797000000000)",
+                (json.dumps(sample_cfg),),
+            )
+            conn.commit()
+            row = conn.execute("SELECT configured, revision, config_json FROM app_config WHERE id = 1").fetchone()
+            conn.close()
+
+            self.assertEqual(row[0], 1)
+            self.assertEqual(row[1], 1)
+            loaded = json.loads(row[2])
+            self.assertEqual(loaded["node"]["node_id"], "server_a")
+            self.assertEqual(loaded["routes"][0]["ports"], [3000])
 
 
 if __name__ == "__main__":

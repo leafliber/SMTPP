@@ -55,6 +55,62 @@ pub fn build_storage(cfg: &MailConfig) -> Result<Arc<dyn DraftStorage>> {
     }
 }
 
+/// Tests connectivity and folder access for a candidate `MailConfig` from the Web Admin UI.
+pub async fn test_mail_storage_connectivity(cfg: MailConfig) -> Result<String> {
+    match cfg.driver.trim() {
+        "imap" => {
+            if cfg.imap_host.trim().is_empty()
+                || cfg.imap_user.trim().is_empty()
+                || cfg.imap_password.is_empty()
+            {
+                return Err(anyhow!(
+                    "请先填写完整的 IMAP 服务器地址、邮箱账号与密码/授权码"
+                ));
+            }
+            tokio::task::spawn_blocking(move || -> Result<String> {
+                let (mut session, has_uidplus, uid_validity) =
+                    ImapDraftStorage::connect_and_select(&cfg)?;
+                let uids = session
+                    .uid_search("ALL")
+                    .context("IMAP UID SEARCH ALL 失败")?;
+                let count = uids.len();
+                let _ = session.logout();
+                Ok(format!(
+                    "IMAPS 连接与草稿箱 '{}' 验证成功 (UIDVALIDITY={}, 当前草稿数={}, UIDPLUS={})",
+                    cfg.drafts_folder, uid_validity, count, has_uidplus
+                ))
+            })
+            .await
+            .context("IMAP 连通性测试任务异常终止")?
+        }
+        "dir" => {
+            let p = PathBuf::from(cfg.mock_dir_path.trim());
+            if p.as_os_str().is_empty() {
+                return Err(anyhow!("mock_dir_path 不能为空"));
+            }
+            std::fs::create_dir_all(&p)
+                .with_context(|| format!("无法创建或访问本地模拟草稿目录 '{}'", p.display()))?;
+            let count = std::fs::read_dir(&p)
+                .map(|it| {
+                    it.flatten()
+                        .filter(|e| {
+                            e.file_name()
+                                .to_str()
+                                .map_or(false, |s| s.ends_with(".eml"))
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            Ok(format!(
+                "本地目录草稿驱动 '{}' 读写正常 (当前 .eml 草稿数={})",
+                p.display(),
+                count
+            ))
+        }
+        other => Err(anyhow!("不支持的存储驱动 '{}'（仅支持 imap 或 dir）", other)),
+    }
+}
+
 // ============================================================================
 // 1. Real IMAPS Drafts Folder Storage Driver
 // ============================================================================

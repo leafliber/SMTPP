@@ -1,38 +1,43 @@
 mod config;
 mod crypto;
+mod db;
 mod mail_worker;
 mod protocol;
 mod router;
+mod runtime;
 mod storage;
+mod web_admin;
 mod ws_server;
 
-use crate::config::{ServerConfig, EMBEDDED_CONFIG_TEMPLATE};
-use crate::crypto::CryptoEngine;
-use crate::mail_worker::MailSyncWorker;
-use crate::router::RouterCore;
-use crate::storage::build_storage;
+use crate::config::{BootstrapConfig, RuntimeConfig, EMBEDDED_CONFIG_TEMPLATE};
+use crate::db::DbStore;
+use crate::runtime::EngineController;
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::watch;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "smtpp-server",
-    about = "Slow Mail Transport Proxy Protocol (SMTPP) Standalone Rust Server"
+    about = "Slow Mail Transport Proxy Protocol (SMTPP) Rust Server with Web Admin & SQLite"
 )]
 struct Cli {
-    /// Path to TOML config file (searches ./server.toml then ./config/server_a.toml if omitted)
+    /// Path to bootstrap TOML config file (searches ./server.toml then ./config/server.toml if omitted)
     #[arg(short, long)]
     config: Option<PathBuf>,
 
-    /// Write an annotated template configuration file to the given path and exit
+    /// Write an annotated v3.0 bootstrap server.toml template to the given path and exit
     #[arg(long)]
     init_config: Option<PathBuf>,
 
-    /// Perform an immediate initial Drafts sync on startup before entering the 60s timer loop
+    /// Optional: pre-import a TOML or JSON runtime configuration file into SQLite on startup
+    #[arg(long)]
+    import_config: Option<PathBuf>,
+
+    /// Perform an immediate initial Drafts sync whenever the mail engine starts
     #[arg(long, default_value_t = false)]
     sync_on_start: bool,
 }
@@ -45,7 +50,7 @@ fn resolve_or_bootstrap_config(explicit: Option<PathBuf>) -> Result<Option<PathB
     if local_cfg.exists() {
         return Ok(Some(local_cfg));
     }
-    let repo_cfg = PathBuf::from("config/server_a.toml");
+    let repo_cfg = PathBuf::from("config/server.toml");
     if repo_cfg.exists() {
         return Ok(Some(repo_cfg));
     }
@@ -54,8 +59,8 @@ fn resolve_or_bootstrap_config(explicit: Option<PathBuf>) -> Result<Option<PathB
         .context("failed to write bootstrap server.toml")?;
     warn!(
         path = %local_cfg.display(),
-        "No configuration file found; generated template 'server.toml' in current directory. \
-         Please edit IMAP credentials, psk_hex, and [[routes]] in 'server.toml', then start smtpp-server again."
+        "No bootstrap configuration found; generated v3.0 template 'server.toml' in current directory. \
+         Please set your static Web Admin password in 'server.toml', then start smtpp-server again."
     );
     Ok(None)
 }
@@ -75,9 +80,16 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     if let Some(target_path) = cli.init_config {
-        std::fs::write(&target_path, EMBEDDED_CONFIG_TEMPLATE)
-            .with_context(|| format!("failed to write config template to {}", target_path.display()))?;
-        info!(path = %target_path.display(), "Generated SMTPP configuration template");
+        std::fs::write(&target_path, EMBEDDED_CONFIG_TEMPLATE).with_context(|| {
+            format!(
+                "failed to write bootstrap config template to {}",
+                target_path.display()
+            )
+        })?;
+        info!(
+            path = %target_path.display(),
+            "Generated SMTPP v3.0 bootstrap configuration template"
+        );
         return Ok(());
     }
 
@@ -85,31 +97,45 @@ async fn main() -> Result<()> {
         return Ok(());
     };
 
-    let cfg = ServerConfig::load_from_file(&cfg_path)?;
-    let master_psk = cfg.decode_psk()?;
+    let bootstrap = BootstrapConfig::load_from_file(&cfg_path)?;
+    let db = Arc::new(DbStore::open(
+        &bootstrap.database.sqlite_path,
+        bootstrap.database.retention_max_streams,
+        bootstrap.database.retention_max_events,
+    )?);
 
-    info!(
-        node_id = %cfg.node.node_id,
-        peers = ?cfg.node.peer_nodes,
-        routes = cfg.routes.len(),
-        poll_interval_secs = cfg.mail.poll_interval_secs,
-        "Loaded SMTPP server configuration"
-    );
+    if let Some(import_path) = cli.import_config {
+        let raw = std::fs::read_to_string(&import_path).with_context(|| {
+            format!(
+                "failed to read --import-config file '{}'",
+                import_path.display()
+            )
+        })?;
+        let (imported_cfg, fmt) = RuntimeConfig::parse_imported(&raw, None)?;
+        imported_cfg.validate(imported_cfg.enabled)?;
+        let saved = db.save_runtime_config(
+            &imported_cfg,
+            true,
+            &format!("CLI_IMPORT_{}", fmt.to_ascii_uppercase()),
+            "cli",
+        )?;
+        info!(
+            path = %import_path.display(),
+            format = fmt,
+            revision = saved.revision,
+            node_id = %saved.config.node.node_id,
+            "Imported runtime configuration into SQLite database"
+        );
+    }
 
-    let crypto = CryptoEngine::new(&master_psk);
-    let storage = build_storage(&cfg.mail)?;
-    let router = Arc::new(RouterCore::new(cfg));
-
+    let controller = EngineController::initialize(bootstrap, db, cli.sync_on_start).await?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    let mail_worker = MailSyncWorker::new(Arc::clone(&router), storage, crypto);
-    let mail_handle = tokio::spawn(mail_worker.run(shutdown_rx.clone(), cli.sync_on_start));
-
-    let ws_router = Arc::clone(&router);
-    let ws_shutdown = shutdown_rx.clone();
-    let ws_handle = tokio::spawn(async move {
-        if let Err(e) = ws_server::run_ws_server(ws_router, ws_shutdown).await {
-            tracing::error!(error = %e, "WebSocket server exited with error");
+    let web_ctrl = Arc::clone(&controller);
+    let web_shutdown = shutdown_rx.clone();
+    let web_handle = tokio::spawn(async move {
+        if let Err(e) = web_admin::run_web_admin_server(web_ctrl, web_shutdown).await {
+            error!(error = %e, "Web Management Console exited with error");
         }
     });
 
@@ -117,7 +143,8 @@ async fn main() -> Result<()> {
     info!("Received Ctrl-C; initiating graceful shutdown...");
     let _ = shutdown_tx.send(true);
 
-    let _ = tokio::join!(mail_handle, ws_handle);
+    controller.shutdown().await;
+    let _ = web_handle.await;
     info!("SMTPP server stopped cleanly");
     Ok(())
 }

@@ -184,20 +184,21 @@ impl CryptoEngine {
         subject_token: &str,
         raw_eml: &[u8],
         max_attachment_bytes: usize,
-    ) -> Result<MailBundle> {
+    ) -> Result<(MailBundle, usize)> {
         let wire = extract_mime_attachment_bytes(raw_eml)?;
+        let attachment_len = wire.len();
 
         // Guard against oversized attachment bombs (allow 64 KiB slack for small config mismatches)
-        if wire.len() > max_attachment_bytes.saturating_add(65536) {
+        if attachment_len > max_attachment_bytes.saturating_add(65536) {
             bail!(
                 "attachment binary size ({} bytes) exceeds max_attachment_bytes limit ({} bytes)",
-                wire.len(),
+                attachment_len,
                 max_attachment_bytes
             );
         }
 
-        if wire.len() < WIRE_FIXED_OVERHEAD {
-            bail!("encrypted attachment too short ({} bytes)", wire.len());
+        if attachment_len < WIRE_FIXED_OVERHEAD {
+            bail!("encrypted attachment too short ({} bytes)", attachment_len);
         }
         if &wire[..4] != WIRE_MAGIC_V2 {
             bail!("invalid SMTPP IMBP/2.0 attachment magic header (expected SM2\\0)");
@@ -259,10 +260,13 @@ impl CryptoEngine {
             }
         }
 
-        Ok(MailBundle {
-            manifest,
-            raw_payload_blob,
-        })
+        Ok((
+            MailBundle {
+                manifest,
+                raw_payload_blob,
+            },
+            attachment_len,
+        ))
     }
 
     fn compute_route_tag(&self, route_nonce: &[u8], node_id: &str) -> [u8; 8] {

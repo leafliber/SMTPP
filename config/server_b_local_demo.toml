@@ -1,6 +1,8 @@
 # =============================================================================
-# 本地单机无邮箱快速联调配置 - Server B (使用本地共享目录模拟草稿箱)
+# 本地单机无邮箱快速联调 Web 导入配置 - Server B (本地共享目录模拟草稿箱)
+# 用法：登录 Web 管理端 ->「配置导入导出 & SQLite」-> 导入本文件
 # =============================================================================
+enabled = true
 
 [node]
 node_id = "server_b"
@@ -9,8 +11,8 @@ peer_nodes = ["server_a"]
 [ws]
 listen_addr = "127.0.0.1:9002"
 auth_token = "local-dev-token-b"
-# 来源限制默认不配置（不限制源 IP / 源端口）
 handshake_timeout_secs = 10
+max_ws_frame_bytes = 134217728
 
 [mail]
 driver = "dir"
@@ -28,19 +30,21 @@ draft_ttl_secs = 86400
 codename = "A_SERVER"
 owner_node = "server_a"
 client_ip = "localhost"
-ports = [31001, 31002] # 仅限制连接的目标端口，不限制客户端来源端口
+ports = [31001, 31002]
 description = "Local Demo Zone A Restricted Ports"
+enabled = true
 
 [[routes]]
 codename = "B_SERVER"
 owner_node = "server_b"
 client_ip = "localhost"
-ports = [3000, 3001]   # 仅限制连接的目标端口，不限制客户端来源端口
+ports = [3000, 3001]
 description = "Local Demo Zone B Restricted Ports"
+enabled = true
 
 [[routes]]
 codename = "BRAVO_ANY"
 owner_node = "server_b"
 client_ip = "localhost"
-# 未配置 ports -> 不限制目标端口；未配置 source_* -> 不限制调用来源
 description = "Local Demo Zone B Unrestricted Ports"
+enabled = true

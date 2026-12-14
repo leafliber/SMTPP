@@ -88,17 +88,17 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates libssl3 tzdata && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --system --uid 10001 --create-home --home-dir /var/lib/smtpp smtpp && \
-    mkdir -p /etc/smtpp/certs && \
+    mkdir -p /etc/smtpp/certs /var/lib/smtpp/data && \
     chown -R smtpp:smtpp /var/lib/smtpp /etc/smtpp
 
 COPY --from=builder /usr/local/bin/smtpp-server /usr/local/bin/smtpp-server
-COPY config/server_a.toml /etc/smtpp/server.toml
+COPY config/server.template.toml /etc/smtpp/server.toml
 
 WORKDIR /var/lib/smtpp
 USER smtpp
 
 ENV RUST_LOG=info,smtpp_server=info
-EXPOSE 9001
+EXPOSE 36001 36080
 
 ENTRYPOINT ["/usr/local/bin/smtpp-server"]
 CMD ["--config", "/etc/smtpp/server.toml", "--sync-on-start"]

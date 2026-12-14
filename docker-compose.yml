@@ -3,16 +3,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: smtpp-server:latest
+    image: smtpp-server:v3.0.0
     container_name: smtpp-server
     restart: unless-stopped
     ports:
-      - "9001:9001"
+      - "36080:36080"   # Web 管理端控制台 (HTTP/HTTPS)
+      - "36001:36001"   # 发送端客户端 WebSocket 接入端口 (EWSP/1.0)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - RUST_LOG=info,smtpp_server=info
       - TZ=Asia/Shanghai
     volumes:
-      - ./config/server_a.toml:/etc/smtpp/server.toml:ro
-      # 如需启用 wss:// TLS，取消下行注释并挂载证书目录：
-      # - ./certs:/etc/smtpp/certs:ro
+      - ./config:/etc/smtpp:ro
+      - ./data:/var/lib/smtpp/data
     command: ["--config", "/etc/smtpp/server.toml", "--sync-on-start"]

@@ -1,9 +1,9 @@
 [package]
 name = "smtpp-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.77"
-description = "Slow Mail Transport Proxy Protocol (SMTPP) Rust Server"
+description = "Slow Mail Transport Proxy Protocol (SMTPP) Rust Server with Web Admin & SQLite"
 
 [dependencies]
 anyhow = "1.0"
@@ -17,6 +17,7 @@ hex = "0.4"
 hmac = "0.12"
 imap = { version = "2.4.1", default-features = false }
 rand = "0.8"
+rusqlite = { version = "=0.31.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2.1"
 serde = { version = "1.0", features = ["derive"] }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SMTPP v2.2 · 同图多视角叠加出站代理架构台</title>
+  <title>SMTPP v3.0 · 同图多视角叠加出站代理架构台 (Web管理端 + SQLite持久化)</title>
   <style>
     :root, [data-theme="dark"] {
       --background: #0b101b;
@@ -263,11 +263,11 @@
     <div class="card header-bar">
       <div>
         <div class="title-row">
-          <span class="badge-ver">SMTPP · IMBP/2.0 Proxy</span>
-          <h1>Slow Mail Transport Proxy Protocol · 同图多视角叠加出站代理架构视图 (45MB 附件版)</h1>
+          <span class="badge-ver">SMTPP v3.0 · Web Admin + SQLite</span>
+          <h1>Slow Mail Transport Proxy Protocol · 同图多视角叠加出站代理架构视图 (Web管理端 + SQLite + 45MB附件)</h1>
         </div>
         <p class="subtext">
-          无接收客户端设计：发送端客户端接入入口 Server，经共享邮箱草稿箱（&lt;=45MiB 加密附件）同步后由出口 Server 直接连接目标服务端口（ports 仅限制连接的目标端口，来源限制独立可选且默认不限制）。
+          v3.0 架构：服务端内置静态密码登录的 Web 管理端与 SQLite 持久化引擎（支持配置可视化管理、TOML/JSON 导入导出、实时流量与数据状态监控）；发送端客户端经共享草稿箱由出口 Server 直连目标服务。
         </p>
       </div>
       <div class="btn-row">

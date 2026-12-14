@@ -24,23 +24,50 @@ const AUTH_FAILURE_DELAY_MS: u64 = 300;
 pub async fn run_ws_server(
     router: Arc<RouterCore>,
     mut shutdown_rx: watch::Receiver<bool>,
+    bind_ready_tx: Option<tokio::sync::oneshot::Sender<std::result::Result<(), String>>>,
 ) -> Result<()> {
-    let cfg = router.config();
-    let tls_acceptor = build_optional_tls_acceptor(
-        cfg.ws.tls_cert_path.as_deref(),
-        cfg.ws.tls_key_path.as_deref(),
-    )?;
+    let boot_cfg = router.config_arc();
+    let tls_acceptor = match build_optional_tls_acceptor(
+        boot_cfg.ws.tls_cert_path.as_deref(),
+        boot_cfg.ws.tls_key_path.as_deref(),
+    ) {
+        Ok(acc) => acc,
+        Err(e) => {
+            if let Some(tx) = bind_ready_tx {
+                let _ = tx.send(Err(format!("{:#}", e)));
+            }
+            return Err(e);
+        }
+    };
 
-    let listener = TcpListener::bind(&cfg.ws.listen_addr)
+    let listener = match TcpListener::bind(&boot_cfg.ws.listen_addr)
         .await
-        .with_context(|| format!("failed to bind WebSocket listener on {}", cfg.ws.listen_addr))?;
+        .with_context(|| {
+            format!(
+                "failed to bind WebSocket listener on {}",
+                boot_cfg.ws.listen_addr
+            )
+        }) {
+        Ok(l) => {
+            if let Some(tx) = bind_ready_tx {
+                let _ = tx.send(Ok(()));
+            }
+            l
+        }
+        Err(e) => {
+            if let Some(tx) = bind_ready_tx {
+                let _ = tx.send(Err(format!("{:#}", e)));
+            }
+            return Err(e);
+        }
+    };
 
     let scheme = if tls_acceptor.is_some() { "wss" } else { "ws" };
     info!(
-        addr = %cfg.ws.listen_addr,
+        addr = %boot_cfg.ws.listen_addr,
         scheme,
-        source_ips_restricted = cfg.ws.source_ips.is_some(),
-        source_ports_restricted = cfg.ws.source_ports.is_some(),
+        source_ips_restricted = boot_cfg.ws.source_ips.is_some(),
+        source_ports_restricted = boot_cfg.ws.source_ports.is_some(),
         "External WebSocket proxy entry server listening"
     );
 
@@ -54,12 +81,15 @@ pub async fn run_ws_server(
                             .map(|a| a.ip())
                             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
 
-                        // Optional incoming source restriction check (`ws.source_ips` / `ws.source_ports`);
-                        // when omitted in config, defaults to unrestricted.
                         if !router.allows_ws_client_source(peer_addr, local_ip) {
                             warn!(
                                 peer = %peer_addr,
                                 "Rejected TCP connection before handshake: client source blocked by ws.source_ips / ws.source_ports"
+                            );
+                            router.db().record_ws_auth_rejected(
+                                &peer_addr.to_string(),
+                                "客户端源地址不在 ws.source_ips / ws.source_ports 白名单中",
+                                true,
                             );
                             drop(tcp_stream);
                             continue;
@@ -68,7 +98,7 @@ pub async fn run_ws_server(
                         let _ = tcp_stream.set_nodelay(true);
                         let router_clone = Arc::clone(&router);
                         let tls_clone = tls_acceptor.clone();
-                        let max_ws_bytes = router.config().ws.max_ws_frame_bytes;
+                        let max_ws_bytes = router.config_arc().ws.max_ws_frame_bytes;
 
                         tokio::spawn(async move {
                             let mut ws_cfg = WebSocketConfig::default();
@@ -132,13 +162,17 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut ws_sink, mut ws_source) = ws_stream.split();
-    let handshake_timeout = Duration::from_secs(router.config().ws.handshake_timeout_secs);
+    let cfg_now = router.config_arc();
+    let handshake_timeout = Duration::from_secs(cfg_now.ws.handshake_timeout_secs);
 
     let first_msg = match tokio::time::timeout(handshake_timeout, ws_source.next()).await {
         Ok(Some(Ok(msg))) => msg,
         Ok(Some(Err(e))) => return Err(e.into()),
         Ok(None) => return Ok(()),
         Err(_) => {
+            router
+                .db()
+                .record_ws_auth_rejected(&peer_addr.to_string(), "AUTH 握手超时", false);
             let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
                 reason: "AUTH handshake timed out".to_string(),
             })?;
@@ -152,6 +186,11 @@ where
         Message::Text(t) => {
             if t.len() > MAX_AUTH_FRAME_BYTES {
                 warn!(peer = %peer_addr, len = t.len(), "Rejected oversized unauthenticated AUTH frame");
+                router.db().record_ws_auth_rejected(
+                    &peer_addr.to_string(),
+                    "未鉴权首帧超过 16 KiB 上限",
+                    false,
+                );
                 let _ = ws_sink.close().await;
                 return Ok(());
             }
@@ -207,9 +246,13 @@ where
         return Ok(());
     }
 
-    let expected_token = router.config().ws.auth_token.as_bytes();
+    let fresh_cfg = router.config_arc();
+    let expected_token = fresh_cfg.ws.auth_token.as_bytes();
     if !constant_time_eq(token.as_bytes(), expected_token) {
         warn!(peer = %peer_addr, "Rejected WebSocket AUTH: invalid token");
+        router
+            .db()
+            .record_ws_auth_rejected(&peer_addr.to_string(), "WS 鉴权 Token 无效", false);
         tokio::time::sleep(Duration::from_millis(AUTH_FAILURE_DELAY_MS)).await;
         let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
             reason: "Invalid authentication token".to_string(),
@@ -231,8 +274,8 @@ where
 
     let auth_ok = ServerWsFrame::AuthOk {
         source_id: session.source_id.clone(),
-        node_id: router.config().node.node_id.clone(),
-        poll_interval_secs: router.config().mail.poll_interval_secs,
+        node_id: fresh_cfg.node.node_id.clone(),
+        poll_interval_secs: fresh_cfg.mail.poll_interval_secs,
         routes: router.list_routes(),
     };
     ws_sink
@@ -333,7 +376,7 @@ where
     Ok(())
 }
 
-fn build_optional_tls_acceptor(
+pub fn build_optional_tls_acceptor(
     cert_path: Option<&str>,
     key_path: Option<&str>,
 ) -> Result<Option<TlsAcceptor>> {
@@ -359,7 +402,7 @@ fn build_optional_tls_acceptor(
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server_cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .context("failed to configure WSS TLS protocol versions")?
+        .context("failed to configure TLS protocol versions")?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .context("invalid TLS certificate/key pair")?;

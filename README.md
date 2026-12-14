@@ -1,6 +1,6 @@
-# SMTPP — Slow Mail Transport Proxy Protocol
+# SMTPP v3.0 — Slow Mail Transport Proxy Protocol
 
-通过**单一共享邮箱草稿箱（IMAP Drafts）**定时轮询与 45MB 加密二进制文件附件写入，实现跨隔离域环境下的**出站 TCP/HTTP 慢通信代理协议**（无接收端客户端，只存在发送端客户端，访问请求由出口 Rust 服务端直接向目标主机端口代理发出），包含完整协议规范、Rust 服务端工程及零依赖 Python 发送端客户端 SDK/CLI。
+通过**单一共享邮箱草稿箱（IMAP Drafts）**定时轮询与 45MB 加密二进制文件附件写入，实现跨隔离域环境下的**出站 TCP/HTTP 慢通信代理协议**（无接收端客户端，只存在发送端客户端，访问请求由出口 Rust 服务端直接向目标主机端口代理发出），服务端内置 **Web 可视化管理控制台** 与 **SQLite 单文件持久化引擎**。
 
 ---
 
@@ -9,67 +9,69 @@
 ```text
 SMTPP/
 ├── docs/
-│   └── PROTOCOL.md                  # SMTPP v2.2 协议规范（内部 IMBP/2.0 + 外部 EWSP/1.0 出站代理）
+│   └── PROTOCOL.md                  # SMTPP v3.0 协议与架构规范（IMBP/2.0 + EWSP/1.0 + Web/SQLite）
 ├── web/
-│   └── index.html                   # 交互式同图多视角叠加架构可视化页面（支持直接浏览器打开）
+│   └── index.html                   # 交互式同图多视角叠加架构可视化页面
 ├── config/
-│   ├── server.template.toml         # 完整带注释配置模板（首次运行也可由 --init-config 自动释放）
-│   ├── server_a.toml                # Rust 服务端 A 生产配置示例（IMAPS 60s 周期 + 目标端口与独立来源控制）
-│   ├── server_b.toml                # Rust 服务端 B 生产配置示例
-│   ├── server_a_local_demo.toml     # 单机无邮箱快速联调配置（本地共享目录模拟草稿箱）
-│   └── server_b_local_demo.toml     # 单机无邮箱快速联调配置
-├── smtpp-server/                    # Rust 服务端实现（入口 WS 接入 + 60s 附件总线 + 出口 TCP 直连代理）
+│   ├── server.template.toml         # v3.0 极简引导配置模板（仅配置 Web 静态登录密码与 SQLite 路径）
+│   ├── server_a.toml                # 可在 Web 管理端直接导入的 Server A 运行时配置模板
+│   ├── server_b.toml                # 可在 Web 管理端直接导入的 Server B 运行时配置模板
+│   ├── server_a_local_demo.toml     # 单机无邮箱联调 Web 导入配置模板 A
+│   └── server_b_local_demo.toml     # 单机无邮箱联调 Web 导入配置模板 B
+├── smtpp-server/                    # Rust 服务端（内置 Web 管理控制台 + SQLite 持久化 + 热重载引擎）
 │   ├── Cargo.toml
 │   ├── build.rs                     # Windows Server 2008 / Win7 (NT 6.0/6.1) 兼容垫片构建脚本
 │   ├── compat/nt60_compat.c         # NT 6.0 SRWLock 动态解析垫片
 │   └── src/
-│       ├── main.rs                  # 入口、配置模板自动释放与优雅停机
-│       ├── config.rs                # TOML 配置、目标 ports 白名单与独立可选来源限制校验
-│       ├── protocol.rs              # IMBP/2.0 (SM2\0 二进制附件) 与 EWSP/1.0 (PROXY_OPEN/DATA/CLOSE)
-│       ├── crypto.rs                # HMAC 盲化标题路由标签 + ChaCha20-Poly1305 + MIME 文件附件封装
-│       ├── storage.rs               # 真实 IMAPS 草稿箱驱动 (UID EXPUNGE) + 本地共享目录驱动
-│       ├── router.rs                # 出站 TCP 代理拨号、同周期快速响应采集、大包切片与 ARQ 重传
-│       ├── mail_worker.rs           # 60s (+随机抖动) 定时草稿同步与超期僵尸草稿 TTL 清理
-│       └── ws_server.rs             # 有状态 WSS/WS 入口服务端（Token 鉴权 + 可选接入源限制）
+│       ├── main.rs                  # 入口、引导模板释放、可选配置导入与优雅停机
+│       ├── config.rs                # 引导配置 (server.toml) + Web 运行时配置模型及 TOML/JSON 导入导出
+│       ├── db.rs                    # SQLite (WAL 模式) 全量配置、路由表、同步游标、在途 ARQ 与监控统计库
+│       ├── runtime.rs               # 零停机路由热更新与工作线程动态热重载控制器
+│       ├── web_admin.rs             # Web 管理端 HTTP/HTTPS 服务端（静态密码鉴权、防爆破与 REST API）
+│       ├── web_ui.html              # 内嵌零外部依赖 Web 管理端单页应用（监控仪表盘/配置/路由/导入导出）
+│       ├── protocol.rs              # IMBP/2.0 (SM2\0 二进制附件) 与 EWSP/1.0 代理协议定义
+│       ├── crypto.rs                # HMAC 盲化标题路由标签 + ChaCha20-Poly1305 + MIME 附件封装
+│       ├── storage.rs               # IMAPS 草稿箱驱动 (含在线连通性测试) + 本地目录驱动
+│       ├── router.rs                # 出站 TCP 代理拨号、同周期快速响应采集、ARQ 重传与实时状态计量
+│       ├── mail_worker.rs           # 60s 定时草稿同步（支持 Web 一键立即同步）与 TTL 清理
+│       └── ws_server.rs             # 有状态 WSS/WS 入口服务端
 ├── smtpp-client/                    # Python 发送端代理客户端 SDK 与 CLI（无接收客户端）
-│   ├── requirements.txt             # 零强制外部依赖（内置标准库 RFC 6455 实现，直接运行）
+│   ├── requirements.txt             # 零强制外部依赖（标准库 RFC 6455 实现）
 │   ├── smtpp_client.py              # 发送端 SDK + forward (-L 端口映射) / http / tcp / routes 工具
 │   └── demo_multi_client.py         # 并发出站 HTTP/TCP 代理与目标端口白名单演示脚本
 ├── Dockerfile                       # 多架构 (linux/arm64 & linux/amd64) 原生交叉编译镜像构建文件
-├── Dockerfile.windows               # Windows 10+ x64 单文件交叉编译文件
-├── Dockerfile.win7                  # Windows 7 / Server 2008 / 2008 R2 (NT 6.0/6.1) x64 专用交叉编译文件
-├── docker-compose.yml               # Docker Compose 部署编排模板
+├── Dockerfile.windows               # Windows 10+ x64 单文件交叉编译文件（内嵌 SQLite 与 Web 界面）
+├── Dockerfile.win7                  # Windows 7 / Server 2008 / 2008 R2 x64 单文件交叉编译文件
+├── docker-compose.yml               # Docker Compose 部署编排模板（暴露 36080 Web 端与 36001 WS 端）
 ├── scripts/
-│   ├── package_docker.sh            # 一键生成 arm64 / amd64 离线 Docker 部署包脚本
-│   ├── build_windows_x64.sh         # 一键编译 Windows 10+ x64 单文件 smtpp-server-windows-x64.exe
-│   └── build_win7_x64.sh            # 一键编译 Win7 / Server 2008 x64 单文件 smtpp-server-win7-2008-x64.exe
+│   ├── package_docker.sh            # 一键生成 arm64 / amd64 离线 Docker 部署包
+│   ├── build_windows_x64.sh         # 一键编译 Windows 10+ x64 单文件 .exe
+│   └── build_win7_x64.sh            # 一键编译 Win7 / Server 2008 x64 单文件 .exe
 └── tests/
-    └── test_protocol_e2e.py         # IMBP/2.0 附件加密、出站代理、目标端口与独立来源限制自动化测试
+    └── test_protocol_e2e.py         # IMBP/2.0 附件、出站代理、SQLite 状态及配置导入导出自动化测试
 ```
 
 ---
 
-## 核心特性一览
+## v3.0 核心特性一览
 
-1. **无接收客户端的出站代理架构（目标端口与来源限制彻底解耦）**：
-   - **只存在发送端客户端**：发送端连接入口 Rust 服务端并发起 `PROXY_OPEN(dst_codename, dst_port)`；跨网同步至对端后，由出口 Rust 服务端直接向目标 `client_ip:dst_port` 发起真实 TCP 连接并将目标服务响应原路带回。
-   - **`ports` 只限制连接的目标端口**：在 `[[routes]]` 中配置 `ports = [3000, 3001]` 时，仅允许代理连接该目标主机的 `3000`、`3001` 端口；不写 `ports` 字段表明不限制目标端口，**绝不限制客户端来源端口**。
-   - **来源限制单独列字段，默认都不限制（不配置）**：
-     - 全局入口限制（可选）：`[ws]` 下可按需配置 `source_ips`（支持 `"localhost"`、单 IP、CIDR）与 `source_ports`；默认不配置即允许任意携带合法 `auth_token` 的发送客户端接入。
-     - 单路由调用来源限制（可选）：`[[routes]]` 下可按需单独配置 `source_ips`、`source_ports`、`allowed_sources`；默认不配置即不限制调用来源。
-   - **Docker 容器宿主机服务透明互通**：支持 `[node] localhost_alias = "host.docker.internal"`，让容器内的出口服务端无需改动与对端一致的 `client_ip = "localhost"` 路由表即可直接代理访问宿主机上开放的端口服务。
-2. **60 秒合并打包（Coalescing）与 45MB 二进制文件附件直传（IMBP/2.0）**：
-   - 初次及默认同步周期设为 `60s`（叠加随机抖动防单邮箱并发冲突）。
-   - 采用标准 RFC 5322 `multipart/mixed` **文件附件（`max_attachment_bytes` 默认限制 `45 MiB`）** 承载紧凑二进制包 `SM2\0`（`[4B 清单长度] + [JSON 元数据清单] + [原始字节流]`），**彻底消除双重 Base64 膨胀**。出口服务端连接目标后具备**同周期快速响应采集窗口**，短连接 HTTP/API 响应在当轮轮询立即写回草稿箱，长连接 TCP 会话后台持续按序流式转发。
-3. **PSK 认证加密 + 盲化标题过滤**：
-   - 主密钥派生独立加密密钥与路由密钥，附件二进制整体经 `ChaCha20-Poly1305` 认证加密后做单次标准 MIME Base64 编码。
-   - 邮件 `Subject` 采用随机盐 `HMAC-SHA256` 盲化标签并作为 AEAD 的 `AAD` 绑定：服务端仅拉取新增 `UID` 邮件头即可 `O(1)` 识别发给本节点的草稿，且**绝不误删邮箱内真实人工草稿**。
+1. **内置 Web 管理端与静态密码鉴权**：
+   - `server.toml` 精简为纯引导配置：仅需配置 `[web]` 监听地址（默认 `0.0.0.0:36080`）、**静态管理登录密码**，以及 `[database]` SQLite 文件路径（默认 `./data/smtpp.db`）。
+   - Web 登录采用 SHA-256 常量时间比对、失败延迟与基于来源 IP 的防暴力破解限流，会话以 `HttpOnly` Cookie 安全持久化于 SQLite。
+2. **全量业务配置迁移至 Web 端 + 配置导入/导出 + 热重载生效**：
+   - 节点拓扑（`[node]`）、外部 WebSocket 接入（`[ws]`）、共享邮箱草稿箱与 256-bit 主密钥（`[mail]`）、静态目标路由表（`[[routes]]`）**全部在 Web 管理端可视化编辑**，支持在线测试邮箱连通性与一键生成随机密钥。
+   - 支持一键导出/导入 **TOML** 或 **JSON** 配置文件，并提供 **「一键导出对端节点镜像配置」**（自动互换 `node_id` 与 `peer_nodes`，共享密钥、邮箱与路由表），修改路由或鉴权参数零停机热生效。
+3. **SQLite 单文件持久化与实时数据监控面板**：
+   - 所有运行时配置、目标路由表、历史版本记录、IMAP `UIDVALIDITY`/`last_seen_uid` 同步游标、幂等去重窗口、在途 ARQ 重传附件包、代理数据流明细、1 分钟粒度流量时序统计及安全审计日志均保存在单一 SQLite 文件（WAL 模式）中。
+   - Web 管理端实时展示在线客户端、活跃代理流、累计上下行流量、近 60 分钟吞吐趋势图、各路由流量分布、邮件附件收发账本及一键 `VACUUM` 压缩维护。
+4. **无接收客户端的出站代理（目标端口与来源限制彻底解耦）**：
+   - `[[routes]]` 中 `ports` **只限制出口服务端连接的目标端口**（不填表示不限制目标端口）；来源限制（`source_ips`、`source_ports`、`allowed_sources`）独立选配，默认均不限制。
 
 ---
 
 ## 快速使用指南
 
-### 1. 运行端到端协议与出站代理自测
+### 1. 运行自动化测试套件
 
 ```bash
 python3 tests/test_protocol_e2e.py
@@ -79,33 +81,35 @@ python3 tests/test_protocol_e2e.py
 
 #### 方式 A：Docker 离线跨架构部署包（`linux/arm64` & `linux/amd64`）
 ```bash
-# 一键生成 arm64 与 amd64 两个架构的完整离线部署包 (输出至 dist/)：
 ./scripts/package_docker.sh
 ```
-解压目标架构包后编辑 `config/server.toml`（若容器需要代理访问宿主机开放的本地端口服务，启用 `localhost_alias = "host.docker.internal"`），执行 `./deploy.sh up` 即可启动。
+解压目标架构部署包后：
+1. 编辑 `config/server.toml` 修改 `[web]` 下的 `password` 静态管理密码；
+2. 执行 `./deploy.sh up` 启动容器；
+3. 浏览器打开 `http://<服务器IP>:36080` 登录 Web 管理端，填写配置或直接导入 `config/web-import-server_a.example.toml` 即可热启动服务。
 
-#### 方式 B：Windows 单文件独立运行版（支持 Win7 / Server 2008 / 2008 R2 / Win10+ x64）
+#### 方式 B：Windows 单文件独立运行版（支持 Win7 / Server 2008 / Win10+ x64）
 ```powershell
-# 首次运行可自动生成完整带注释的 server.toml 配置模板
+# 首次运行自动生成精简版 server.toml（内嵌 SQLite 引擎与 Web 管理端界面，无需任何外部 DLL 或静态资源文件）
 .\smtpp-server-win7-2008-x64.exe --init-config server.toml
 
-# 编辑 server.toml 后启动服务端
+# 修改 server.toml 中的静态登录密码后启动，浏览器访问 http://127.0.0.1:36080 管理配置与监控状态
 .\smtpp-server-win7-2008-x64.exe --config server.toml --sync-on-start
 ```
 
 ### 3. 使用 Python 发送端客户端发起代理访问
 
 ```bash
-# 1. 查看服务端开放的静态目标代号与允许的目标端口（不暴露目标真实 IP）
-python3 smtpp-client/smtpp_client.py --url ws://127.0.0.1:36001 --token YOUR_TOKEN routes
+# 1. 查看服务端开放的目标路由代号与允许的目标端口
+python3 smtpp-client/smtpp_client.py --url ws://127.0.0.1:36001 --token YOUR_WS_TOKEN routes
 
-# 2. 通过慢通信代号代理发起单次 HTTP 请求（由对端出口 Server 直连 B_SERVER:3000）
+# 2. 通过慢通信代号代理发起 HTTP 请求
 python3 smtpp-client/smtpp_client.py \
-  --url ws://127.0.0.1:36001 --token YOUR_TOKEN \
+  --url ws://127.0.0.1:36001 --token YOUR_WS_TOKEN \
   http --to B_SERVER --port 3000 --method GET --path /api/health
 
-# 3. 开启本地 TCP 端口映射隧道（访问本机 127.0.0.1:13000 即通过 SMTPP 代理至对端 B_SERVER:3000）
+# 3. 开启本地 TCP 端口映射隧道
 python3 smtpp-client/smtpp_client.py \
-  --url ws://127.0.0.1:36001 --token YOUR_TOKEN \
+  --url ws://127.0.0.1:36001 --token YOUR_WS_TOKEN \
   forward -L 13000:B_SERVER:3000 -L 13001:B_SERVER:3001
 ```
