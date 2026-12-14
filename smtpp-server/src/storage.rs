@@ -1,10 +1,15 @@
 use crate::config::MailConfig;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
+use rustls::pki_types::ServerName;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
+
+type RustlsImapStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
 #[derive(Debug, Clone)]
 pub struct DraftHeader {
@@ -70,22 +75,46 @@ impl ImapDraftStorage {
 
     fn connect_and_select(
         cfg: &MailConfig,
-    ) -> Result<(
-        imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
-        bool,
-        u32,
-    )> {
-        let tls = native_tls::TlsConnector::builder()
-            .danger_accept_invalid_certs(cfg.accept_invalid_certs)
-            .build()
-            .context("failed to initialize native TLS connector")?;
+    ) -> Result<(imap::Session<RustlsImapStream>, bool, u32)> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let client_cfg = if cfg.accept_invalid_certs {
+            rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+                .with_safe_default_protocol_versions()
+                .context("failed to configure TLS protocol versions")?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(InsecureCertVerifier(provider)))
+                .with_no_client_auth()
+        } else {
+            let mut root_store = rustls::RootCertStore::empty();
+            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .context("failed to configure TLS protocol versions")?
+                .with_root_certificates(root_store)
+                .with_no_client_auth()
+        };
 
-        let client = imap::connect(
-            (cfg.imap_host.as_str(), cfg.imap_port),
-            cfg.imap_host.as_str(),
-            &tls,
-        )
-        .with_context(|| format!("failed to connect to IMAPS {}:{}", cfg.imap_host, cfg.imap_port))?;
+        let server_name = ServerName::try_from(cfg.imap_host.clone())
+            .map_err(|_| anyhow!("invalid IMAP hostname '{}'", cfg.imap_host))?;
+        let tls_conn = rustls::ClientConnection::new(Arc::new(client_cfg), server_name)
+            .context("failed to initialize rustls IMAPS client connection")?;
+
+        let socket_addr = (cfg.imap_host.as_str(), cfg.imap_port)
+            .to_socket_addrs()
+            .with_context(|| format!("DNS lookup failed for {}:{}", cfg.imap_host, cfg.imap_port))?
+            .next()
+            .ok_or_else(|| anyhow!("no IP address resolved for '{}'", cfg.imap_host))?;
+
+        let tcp = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(20))
+            .with_context(|| format!("TCP connect to {}:{} failed", cfg.imap_host, cfg.imap_port))?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(60)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
+
+        let tls_stream = rustls::StreamOwned::new(tls_conn, tcp);
+        let mut client = imap::Client::new(tls_stream);
+        client
+            .read_greeting()
+            .context("failed to read IMAPS server greeting")?;
 
         let mut session = client
             .login(&cfg.imap_user, &cfg.imap_password)
@@ -414,3 +443,52 @@ pub fn parse_rfc5322_header_fields(raw_header: &[u8]) -> (String, Option<u64>) {
 
     (subject, created_epoch_secs)
 }
+
+#[derive(Debug)]
+struct InsecureCertVerifier(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for InsecureCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+

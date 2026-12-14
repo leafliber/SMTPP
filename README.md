@@ -33,11 +33,13 @@ SMTPP/
 │   ├── smtpp_client.py              # 客户端异步 SDK + interactive / send / listen 命令行工具
 │   └── demo_multi_client.py         # 4 客户端跨服务端多发多收合并传输演示脚本
 ├── Dockerfile                       # 多架构 (linux/arm64 & linux/amd64) 原生交叉编译镜像构建文件
-├── Dockerfile.windows               # Windows 10 x64 零外部 DLL 依赖单文件交叉编译文件
+├── Dockerfile.windows               # Windows 10+ x64 单文件交叉编译文件
+├── Dockerfile.win7                  # Windows 7 / Server 2008 / 2008 R2 (NT 6.0/6.1) x64 专用交叉编译文件
 ├── docker-compose.yml               # Docker Compose 部署编排模板
 ├── scripts/
 │   ├── package_docker.sh            # 一键生成 arm64 / amd64 离线 Docker 部署包脚本
-│   └── build_windows_x64.sh         # 一键交叉编译 Windows 10 x64 单文件 smtpp-server.exe 脚本
+│   ├── build_windows_x64.sh         # 一键编译 Windows 10+ x64 单文件 smtpp-server-windows-x64.exe
+│   └── build_win7_x64.sh            # 一键编译 Win7 / Server 2008 x64 单文件 smtpp-server-win7-2008-x64.exe
 └── tests/
     └── test_protocol_e2e.py         # 密码学互通性与端到端有状态多客户端联调自动化测试
 ```
@@ -111,20 +113,23 @@ docker compose up -d --build
 
 生成的 `dist/smtpp-server-docker-arm64.tar.gz` 与 `dist/smtpp-server-docker-amd64.tar.gz` 内置离线镜像、配置模板、`docker-compose.yml` 与一键部署脚本 `deploy.sh`，拷贝至无外网或无编译环境的目标服务器解压后执行 `./deploy.sh up` 即可启动。
 
-#### 方式 D：Windows 10 x64 单文件独立运行版（零外部 DLL 依赖）
+#### 方式 D：Windows 单文件独立运行版（支持 Win7 / Server 2008 / 2008 R2 / Win10+ x64）
 
 ```bash
-# 一键交叉编译生成 dist/smtpp-server-windows-x64.exe：
+# 编译 Windows 10 / 11 / Server 2016+ x64 版本：
 ./scripts/build_windows_x64.sh
+
+# 编译 Windows 7 / Windows Server 2008 / 2008 R2 (NT 6.0/6.1) x64 兼容版本：
+./scripts/build_win7_x64.sh
 ```
 
-在 Windows 10 x64 机器上仅需拷贝单个 `smtpp-server-windows-x64.exe` 文件（直接调用系统原生 SChannel TLS 与 Winsock2，无需安装 OpenSSL 或 VC++ 运行库）：
+两个版本均为**零外部 DLL 依赖的单文件程序**，且内置纯 Rust `rustls` (TLS 1.2/1.3) 与最新 Mozilla 根证书库（解决 Win7 / Server 2008 原生 SChannel 不支持现代 TLS 密码套件及系统根证书过期导致无法连接公网 IMAPS 邮箱的问题）：
 ```powershell
-# 首次运行（或执行 --init-config server.toml）会自动在同目录释放 server.toml 配置模板
-.\smtpp-server-windows-x64.exe --init-config server.toml
+# 首次直接运行（或指定 --init-config server.toml）自动在同目录生成 server.toml 配置模板
+.\smtpp-server-win7-2008-x64.exe --init-config server.toml
 
-# 编辑 server.toml 后直接启动服务端
-.\smtpp-server-windows-x64.exe --config server.toml --sync-on-start
+# 编辑 server.toml 后启动服务端
+.\smtpp-server-win7-2008-x64.exe --config server.toml --sync-on-start
 ```
 
 ### 3. 使用 Python 客户端收发消息

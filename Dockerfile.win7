@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Cross-Compile Single-File Windows Server 2008 (NT 6.0) / Server 2008 R2 /
+# Windows 7 SP1 (NT 6.1) x64 Server Executable (`smtpp-server-win7-2008-x64.exe`).
+# =============================================================================
+
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS lockgen
+WORKDIR /lock
+COPY smtpp-server/Cargo.toml ./Cargo.toml
+RUN mkdir -p src && echo "fn main() {}" > src/main.rs && \
+    CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo generate-lockfile && \
+    sed -i 's/^version = 4$/version = 3/' Cargo.lock
+
+FROM --platform=$BUILDPLATFORM rust:1.77.2-slim-bookworm AS builder
+WORKDIR /build
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        gcc-mingw-w64-x86-64 \
+        binutils-mingw-w64-x86-64 \
+        ca-certificates && \
+    rustup target add x86_64-pc-windows-gnu && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+    CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+    AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+
+COPY smtpp-server/Cargo.toml ./Cargo.toml
+COPY --from=lockgen /lock/Cargo.lock ./Cargo.lock
+
+RUN mkdir -p src && \
+    echo "fn main() {}" > src/main.rs && \
+    cargo build --locked --release --target x86_64-pc-windows-gnu && \
+    rm -rf src
+
+ENV SMTPP_NT60_SHIM=1
+COPY smtpp-server/compat ./compat
+COPY smtpp-server/build.rs ./build.rs
+COPY smtpp-server/src ./src
+RUN set -eux; \
+    touch src/main.rs; \
+    cargo build --locked --release --target x86_64-pc-windows-gnu; \
+    mkdir -p /out; \
+    cp target/x86_64-pc-windows-gnu/release/smtpp-server.exe /out/smtpp-server-win7-2008-x64.exe; \
+    x86_64-w64-mingw32-objdump -f -p /out/smtpp-server-win7-2008-x64.exe > /out/win7_pe_full.txt
+
+FROM scratch AS artifact
+COPY --from=builder /out/smtpp-server-win7-2008-x64.exe /smtpp-server-win7-2008-x64.exe
+COPY --from=builder /out/win7_pe_full.txt /win7_pe_full.txt

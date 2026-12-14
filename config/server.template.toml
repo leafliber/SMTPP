@@ -1,0 +1,113 @@
+# =============================================================================
+# SMTPP Rust Server 完整配置模板 (保存为 server.toml 放在程序同目录即可自动加载)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. 服务端节点拓扑标识
+#    注：另一台对端服务端只需把 node_id 与 peer_nodes 互换，如：
+#        node_id = "server_b" / peer_nodes = ["server_a"]
+# -----------------------------------------------------------------------------
+[node]
+node_id = "server_a"
+peer_nodes = ["server_b"]
+
+# -----------------------------------------------------------------------------
+# 2. 外部通信协议 (EWSP/1.0) — 客户端有状态 WebSocket 监听配置
+# -----------------------------------------------------------------------------
+[ws]
+listen_addr = "0.0.0.0:9001"
+auth_token = "replace-with-your-strong-ws-token"
+
+# 如需启用加密 wss:// (TLS 1.2/1.3)，取消下面两行注释并提供 PEM 格式证书与私钥
+# (Windows 路径建议用正斜杠，例如 "C:/smtpp/certs/server.crt" 或相对路径 "certs/server.crt")
+# tls_cert_path = "certs/server.crt"
+# tls_key_path  = "certs/server.key"
+
+# 握手超时秒数（默认 10s）、单客户端离线队列暂存条数上限（默认 256）、单帧最大字节数（默认 128 MiB）
+handshake_timeout_secs = 10
+offline_queue_limit = 256
+max_ws_frame_bytes = 134217728
+
+# -----------------------------------------------------------------------------
+# 3. 内部通信协议 (IMBP/2.0) — 共享邮箱草稿箱与加密配置
+# -----------------------------------------------------------------------------
+[mail]
+# 存储驱动：
+#   "imap" -> 生产环境真实 IMAPS 共享邮箱草稿箱
+#   "dir"  -> 单机开发联调本地共享文件夹模拟草稿箱（需配合 mock_dir_path）
+driver = "imap"
+
+imap_host = "imap.example.com"
+imap_port = 993
+imap_user = "shared-dead-drop@example.com"
+# 多数商用邮箱（Gmail / QQ / 163 / Outlook）需填写“应用专用密码 / IMAP 授权码”
+imap_password = "your-email-app-password"
+
+# 草稿箱文件夹名称参考：
+#   通用 / QQ / 163 / Outlook / Dovecot : "Drafts"
+#   Gmail (英文界面)                    : "[Gmail]/Drafts"
+drafts_folder = "Drafts"
+
+# 自建测试邮件服务器使用自签名证书时可设为 true；公网商用邮箱请保持 false
+accept_invalid_certs = false
+
+# 仅当 driver = "dir" 时生效的本地共享模拟草稿目录
+mock_dir_path = "./.mock_drafts"
+
+# 定时获取与合并发送周期（默认 60 秒）+ 随机抖动（0..5 秒，防止两端同时抢占同一邮箱连接）
+poll_interval_secs = 60
+poll_jitter_secs = 5
+
+# 64 位十六进制字符串（32 字节 / 256-bit 预共享主密钥）
+# 【重要】共享同一草稿箱的所有 Rust 服务端必须配置完全相同的 psk_hex！
+# 生成随机新密钥命令参考：openssl rand -hex 32
+psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
+
+# 单封草稿加密二进制附件大小上限（默认 45 MiB = 47,185,920 Bytes）
+max_attachment_bytes = 47185920
+# 单个超大文件自动切片阈值（默认 44 MiB = 46,137,344 Bytes，确保单分片 + 元数据可装入 45 MiB 附件）
+max_fragment_bytes = 46137344
+
+# ARQ 可靠重传与垃圾回收参数：
+#   ack_timeout_secs        : 未收到对端顺风车 ACK 时的重传等待秒数（默认 180s，即 3 个周期）
+#   max_retries             : 最大重传次数（默认 3 次）
+#   draft_ttl_secs          : 无人认领僵尸 SMTPP 草稿自动清理时间（默认 86400s = 24 小时）
+#   reassembly_timeout_secs : 超大文件分片未集齐超时回收秒数（默认 600s）
+#   dedup_window_size       : 幂等消费滑动去重窗口容量（默认 4096）
+ack_timeout_secs = 180
+max_retries = 3
+draft_ttl_secs = 86400
+reassembly_timeout_secs = 600
+dedup_window_size = 4096
+
+# -----------------------------------------------------------------------------
+# 4. 静态目的地代号与客户端 IP 路由表（两端服务端建议保持一致）
+#    - codename   : 全局唯一逻辑代号（仅限字母、数字、下划线 `_`、短横线 `-`）
+#    - owner_node : 该客户端归属哪台 Rust 服务端接入（必须等于本机 node_id 或某个 peer_nodes）
+#    - client_ip  : 允许以该代号接入其归属服务端的客户端源 IP（归属侧强校验，对端不可见）
+#    - description: 备注说明（可选）
+# -----------------------------------------------------------------------------
+
+[[routes]]
+codename = "ALPHA_OPS"
+owner_node = "server_a"
+client_ip = "10.10.1.11"
+description = "Zone A 运维控制客户端"
+
+[[routes]]
+codename = "ALPHA_SENSOR"
+owner_node = "server_a"
+client_ip = "10.10.1.12"
+description = "Zone A 图片/文件采集端"
+
+[[routes]]
+codename = "BRAVO_CORE"
+owner_node = "server_b"
+client_ip = "10.20.2.21"
+description = "Zone B 核心业务接收端"
+
+[[routes]]
+codename = "BRAVO_AUDIT"
+owner_node = "server_b"
+client_ip = "10.20.2.22"
+description = "Zone B 审计归档客户端"

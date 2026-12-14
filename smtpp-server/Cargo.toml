@@ -1,7 +1,8 @@
 [package]
 name = "smtpp-server"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+rust-version = "1.77"
 description = "Slow Mail Transport Proxy Protocol (SMTPP) Rust Server"
 
 [dependencies]
@@ -14,21 +15,21 @@ clap = { version = "4.5", features = ["derive"] }
 futures-util = "0.3"
 hex = "0.4"
 hmac = "0.12"
-imap = "2.4.1"
-native-tls = "0.2"
+imap = { version = "2.4.1", default-features = false }
 rand = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
-tokio = { version = "1.38", features = ["full"] }
-tokio-rustls = "0.26"
+tokio = { version = "~1.38.0", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
 tokio-tungstenite = "0.21"
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1.8", features = ["v4", "serde"] }
+webpki-roots = "0.26"
 
 [profile.release]
 opt-level = 3

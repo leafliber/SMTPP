@@ -323,7 +323,10 @@ fn build_optional_tls_acceptor(
         .context("failed to parse PEM private key")?
         .ok_or_else(|| anyhow::anyhow!("no private key found in '{}'", key_file))?;
 
-    let server_cfg = rustls::ServerConfig::builder()
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server_cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("failed to configure WSS TLS protocol versions")?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .context("invalid TLS certificate/key pair")?;
