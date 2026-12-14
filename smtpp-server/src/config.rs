@@ -1,0 +1,268 @@
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::path::Path;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ServerConfig {
+    pub node: NodeConfig,
+    pub ws: WsConfig,
+    pub mail: MailConfig,
+    pub routes: Vec<RouteEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NodeConfig {
+    /// Unique identifier for this Rust server node (e.g. "server_a")
+    pub node_id: String,
+    /// Known peer server node IDs sharing the same mailbox (e.g. ["server_b"])
+    pub peer_nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsConfig {
+    /// Listen address for External WebSocket Protocol (e.g. "0.0.0.0:9001")
+    pub listen_addr: String,
+    /// Shared authentication token required during WS AUTH handshake
+    pub auth_token: String,
+    /// Optional PEM certificate path to enable WSS (TLS 1.2/1.3)
+    #[serde(default)]
+    pub tls_cert_path: Option<String>,
+    /// Optional PEM private key path to enable WSS (TLS 1.2/1.3)
+    #[serde(default)]
+    pub tls_key_path: Option<String>,
+    /// Maximum seconds allowed for AUTH handshake after TCP/TLS accept
+    #[serde(default = "default_handshake_timeout_secs")]
+    pub handshake_timeout_secs: u64,
+    /// Maximum queued messages buffered per offline local client codename
+    #[serde(default = "default_offline_queue_limit")]
+    pub offline_queue_limit: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MailConfig {
+    /// Storage backend driver: "imap" for real IMAPS mailbox, "dir" for local shared folder mock
+    #[serde(default = "default_mail_driver")]
+    pub driver: String,
+    /// IMAPS hostname (required when driver = "imap")
+    #[serde(default)]
+    pub imap_host: String,
+    /// IMAPS port (default: 993)
+    #[serde(default = "default_imap_port")]
+    pub imap_port: u16,
+    /// Shared email account login username
+    #[serde(default)]
+    pub imap_user: String,
+    /// Shared email account login password or app-specific token
+    #[serde(default)]
+    pub imap_password: String,
+    /// Target Drafts mailbox folder name (e.g. "Drafts" or "[Gmail]/Drafts")
+    #[serde(default = "default_drafts_folder")]
+    pub drafts_folder: String,
+    /// Allow self-signed TLS certificates on local test IMAP servers
+    #[serde(default)]
+    pub accept_invalid_certs: bool,
+    /// Shared local folder path when driver = "dir"
+    #[serde(default = "default_mock_dir_path")]
+    pub mock_dir_path: String,
+    /// Polling & bundle flush interval in seconds (initial default restricted to 60s)
+    #[serde(default = "default_poll_interval_secs")]
+    pub poll_interval_secs: u64,
+    /// Random jitter (0..=poll_jitter_secs) added per cycle to avoid IMAP session collisions
+    #[serde(default = "default_poll_jitter_secs")]
+    pub poll_jitter_secs: u64,
+    /// 64-character hex string (32 bytes / 256-bit) master Pre-Shared Key
+    pub psk_hex: String,
+    /// Maximum raw JSON bundle size before splitting into multiple Drafts (default: 4 MiB)
+    #[serde(default = "default_max_bundle_bytes")]
+    pub max_bundle_bytes: usize,
+    /// Maximum raw payload bytes per message fragment (default: 512 KiB)
+    #[serde(default = "default_max_fragment_bytes")]
+    pub max_fragment_bytes: usize,
+    /// Seconds to wait for peer BundleAck before retransmitting bundle (default: 180s)
+    #[serde(default = "default_ack_timeout_secs")]
+    pub ack_timeout_secs: u64,
+    /// Maximum bundle retransmission attempts
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    /// Orphan/zombie SMTPP draft TTL in seconds before garbage collection (default: 86400s)
+    #[serde(default = "default_draft_ttl_secs")]
+    pub draft_ttl_secs: u64,
+    /// Incomplete fragment reassembly timeout in seconds (default: 600s)
+    #[serde(default = "default_reassembly_timeout_secs")]
+    pub reassembly_timeout_secs: u64,
+    /// Sliding window capacity for consumed bundle_id and msg_id deduplication
+    #[serde(default = "default_dedup_window_size")]
+    pub dedup_window_size: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RouteEntry {
+    /// Logical destination codename (e.g. "ALPHA_OPS", "BRAVO_CORE")
+    pub codename: String,
+    /// Server node ID that owns this endpoint
+    pub owner_node: String,
+    /// Static IP address bound to this client on its owner server side
+    pub client_ip: IpAddr,
+    /// Optional human-readable description
+    #[serde(default)]
+    pub description: String,
+}
+
+fn default_handshake_timeout_secs() -> u64 {
+    10
+}
+fn default_offline_queue_limit() -> usize {
+    256
+}
+fn default_mail_driver() -> String {
+    "imap".to_string()
+}
+fn default_imap_port() -> u16 {
+    993
+}
+fn default_drafts_folder() -> String {
+    "Drafts".to_string()
+}
+fn default_mock_dir_path() -> String {
+    "./.mock_drafts".to_string()
+}
+fn default_poll_interval_secs() -> u64 {
+    60
+}
+fn default_poll_jitter_secs() -> u64 {
+    5
+}
+fn default_max_bundle_bytes() -> usize {
+    4 * 1024 * 1024
+}
+fn default_max_fragment_bytes() -> usize {
+    512 * 1024
+}
+fn default_ack_timeout_secs() -> u64 {
+    180
+}
+fn default_max_retries() -> u32 {
+    3
+}
+fn default_draft_ttl_secs() -> u64 {
+    86_400
+}
+fn default_reassembly_timeout_secs() -> u64 {
+    600
+}
+fn default_dedup_window_size() -> usize {
+    4096
+}
+
+impl ServerConfig {
+    pub fn load_from_file(path: &Path) -> Result<Self> {
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read config file: {}", path.display()))?;
+        let cfg: ServerConfig = toml::from_str(&raw)
+            .with_context(|| format!("failed to parse TOML config: {}", path.display()))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn decode_psk(&self) -> Result<[u8; 32]> {
+        let bytes = hex::decode(self.mail.psk_hex.trim())
+            .context("mail.psk_hex must be valid hexadecimal")?;
+        if bytes.len() != 32 {
+            bail!(
+                "mail.psk_hex must decode to exactly 32 bytes (64 hex chars), got {} bytes",
+                bytes.len()
+            );
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&bytes);
+        Ok(key)
+    }
+
+    pub fn route_map(&self) -> HashMap<String, RouteEntry> {
+        self.routes
+            .iter()
+            .map(|r| (r.codename.clone(), r.clone()))
+            .collect()
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.node.node_id.trim().is_empty() {
+            bail!("node.node_id cannot be empty");
+        }
+        if self.node.peer_nodes.is_empty() {
+            bail!("node.peer_nodes must specify at least one peer server node");
+        }
+        if self.node.peer_nodes.contains(&self.node.node_id) {
+            bail!("node.peer_nodes must not contain local node.node_id");
+        }
+        let _ = self.decode_psk()?;
+
+        if self.mail.poll_interval_secs == 0 {
+            bail!("mail.poll_interval_secs must be >= 1");
+        }
+        if self.mail.max_fragment_bytes == 0 || self.mail.max_bundle_bytes < 4096 {
+            bail!("invalid mail bundle/fragment size limits");
+        }
+
+        match self.mail.driver.as_str() {
+            "imap" => {
+                if self.mail.imap_host.trim().is_empty()
+                    || self.mail.imap_user.trim().is_empty()
+                    || self.mail.imap_password.is_empty()
+                {
+                    bail!("mail.imap_host, mail.imap_user, and mail.imap_password are required when driver = 'imap'");
+                }
+            }
+            "dir" => {
+                if self.mail.mock_dir_path.trim().is_empty() {
+                    bail!("mail.mock_dir_path cannot be empty when driver = 'dir'");
+                }
+            }
+            other => bail!("unsupported mail.driver '{}': expected 'imap' or 'dir'", other),
+        }
+
+        if self.ws.auth_token.trim().is_empty() {
+            bail!("ws.auth_token cannot be empty");
+        }
+        if self.ws.tls_cert_path.is_some() != self.ws.tls_key_path.is_some() {
+            bail!("ws.tls_cert_path and ws.tls_key_path must both be set or both omitted");
+        }
+
+        if self.routes.is_empty() {
+            bail!("routes table cannot be empty");
+        }
+
+        let mut valid_nodes: HashSet<&str> =
+            self.node.peer_nodes.iter().map(|s| s.as_str()).collect();
+        valid_nodes.insert(self.node.node_id.as_str());
+
+        let mut seen_codenames = HashSet::new();
+        for route in &self.routes {
+            if route.codename.is_empty()
+                || !route
+                    .codename
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                bail!(
+                    "invalid route codename '{}': only ASCII alphanumeric, '_', '-' allowed",
+                    route.codename
+                );
+            }
+            if !seen_codenames.insert(route.codename.as_str()) {
+                bail!("duplicate route codename '{}'", route.codename);
+            }
+            if !valid_nodes.contains(route.owner_node.as_str()) {
+                bail!(
+                    "route '{}' references unknown owner_node '{}'",
+                    route.codename,
+                    route.owner_node
+                );
+            }
+        }
+
+        Ok(())
+    }
+}

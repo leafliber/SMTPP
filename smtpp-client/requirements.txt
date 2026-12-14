@@ -1,0 +1,4 @@
+# smtpp_client.py 内置了基于 Python 标准库 (asyncio + ssl) 的 RFC 6455 WebSocket 传输层，
+# 因此在 Python 3.9+ 环境下无需安装任何第三方依赖即可直接运行（支持 ws:// 与 wss://）。
+# 如需在生产环境中优先使用第三方 C 加速 WebSocket 实现，可选安装：
+websockets>=12.0

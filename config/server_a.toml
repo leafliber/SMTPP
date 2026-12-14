@@ -1,0 +1,69 @@
+# =============================================================================
+# SMTPP Rust Server A 生产示例配置 (Network Zone A)
+# =============================================================================
+
+[node]
+node_id = "server_a"
+peer_nodes = ["server_b"]
+
+[ws]
+listen_addr = "0.0.0.0:9001"
+auth_token = "smtpp-zone-a-secret-token-change-me"
+# 生产环境建议配置 TLS 证书开启 wss:// 加密连接：
+# tls_cert_path = "certs/server_a.crt"
+# tls_key_path  = "certs/server_a.key"
+handshake_timeout_secs = 10
+offline_queue_limit = 256
+
+[mail]
+driver = "imap"
+imap_host = "imap.example.com"
+imap_port = 993
+imap_user = "shared-dead-drop@example.com"
+imap_password = "your-email-app-password"
+drafts_folder = "Drafts"
+accept_invalid_certs = false
+
+# 初次/默认草稿箱定时获取与合并写入周期：60 秒 (+ 0..5 秒随机抖动防并发撞车)
+poll_interval_secs = 60
+poll_jitter_secs = 5
+
+# 64 位十六进制 (256-bit) 预共享主密钥，所有共享该草稿箱的 Rust 服务端必须一致
+psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
+
+# 合并打包上限 (4 MiB) 与单消息自动分片阈值 (512 KiB)
+max_bundle_bytes = 4194304
+max_fragment_bytes = 524288
+ack_timeout_secs = 180
+max_retries = 3
+draft_ttl_secs = 86400
+reassembly_timeout_secs = 600
+dedup_window_size = 4096
+
+# =============================================================================
+# 手动指定的静态目的地代号与 IP 地址路由表（两端服务端保持一致）
+# =============================================================================
+
+[[routes]]
+codename = "ALPHA_OPS"
+owner_node = "server_a"
+client_ip = "10.10.1.11"
+description = "Zone A 运维控制终端"
+
+[[routes]]
+codename = "ALPHA_SENSOR"
+owner_node = "server_a"
+client_ip = "10.10.1.12"
+description = "Zone A 数据采集客户端"
+
+[[routes]]
+codename = "BRAVO_CORE"
+owner_node = "server_b"
+client_ip = "10.20.2.21"
+description = "Zone B 核心业务节点"
+
+[[routes]]
+codename = "BRAVO_AUDIT"
+owner_node = "server_b"
+client_ip = "10.20.2.22"
+description = "Zone B 审计归档节点"

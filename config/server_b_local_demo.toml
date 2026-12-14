@@ -1,0 +1,49 @@
+# =============================================================================
+# 本地单机无邮箱快速联调配置 - Server B (使用本地共享目录模拟草稿箱)
+# =============================================================================
+
+[node]
+node_id = "server_b"
+peer_nodes = ["server_a"]
+
+[ws]
+listen_addr = "127.0.0.1:9002"
+auth_token = "local-dev-token-b"
+handshake_timeout_secs = 10
+offline_queue_limit = 256
+
+[mail]
+driver = "dir"
+mock_dir_path = "./.mock_drafts"
+poll_interval_secs = 60
+poll_jitter_secs = 2
+psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
+max_bundle_bytes = 4194304
+max_fragment_bytes = 524288
+ack_timeout_secs = 180
+max_retries = 3
+draft_ttl_secs = 86400
+
+[[routes]]
+codename = "ALPHA_OPS"
+owner_node = "server_a"
+client_ip = "127.0.0.1"
+description = "Local Demo Client A1"
+
+[[routes]]
+codename = "ALPHA_SENSOR"
+owner_node = "server_a"
+client_ip = "127.0.0.1"
+description = "Local Demo Client A2"
+
+[[routes]]
+codename = "BRAVO_CORE"
+owner_node = "server_b"
+client_ip = "127.0.0.1"
+description = "Local Demo Client B1"
+
+[[routes]]
+codename = "BRAVO_AUDIT"
+owner_node = "server_b"
+client_ip = "127.0.0.1"
+description = "Local Demo Client B2"
