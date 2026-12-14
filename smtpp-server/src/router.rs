@@ -946,20 +946,25 @@ impl RouterCore {
         let src_node = bundle.manifest.src_node.clone();
         let bundle_id = bundle.manifest.bundle_id.clone();
         let dedup_cap = cfg.mail.dedup_window_size;
+        let needs_ack = !bundle.manifest.frames.is_empty();
 
-        self.db.enqueue_pending_ack(&src_node, &bundle_id);
+        if needs_ack {
+            self.db.enqueue_pending_ack(&src_node, &bundle_id);
+        }
 
         let is_duplicate = {
             let mut inner = self.inner.lock().await;
 
-            inner
-                .peer_outboxes
-                .entry(src_node.clone())
-                .or_default()
-                .acks
-                .push(BundleAck {
-                    bundle_id: bundle_id.clone(),
-                });
+            if needs_ack {
+                inner
+                    .peer_outboxes
+                    .entry(src_node.clone())
+                    .or_default()
+                    .acks
+                    .push(BundleAck {
+                        bundle_id: bundle_id.clone(),
+                    });
+            }
 
             let now = now_ms();
             for ack in &bundle.manifest.acks {

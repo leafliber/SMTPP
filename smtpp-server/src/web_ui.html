@@ -24,7 +24,6 @@
     --err: #ef4444;
     --err-bg: rgba(239, 68, 68, 0.15);
     --cyan: #06b6d4;
-    --purple: #8b5cf6;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
@@ -51,7 +50,7 @@
   .login-card {
     width: 100%;
     max-width: 410px;
-    background: rgba(17, 24, 39, 0.92);
+    background: rgba(17, 24, 39, 0.94);
     border: 1px solid var(--border);
     border-radius: 14px;
     padding: 32px 28px;
@@ -88,7 +87,7 @@
     justify-content: space-between;
     gap: 12px;
   }
-  .topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .topbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .logo-title { font-weight: 700; font-size: 16px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 8px; }
   .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
   .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -131,6 +130,9 @@
     cursor: pointer;
     transition: all 0.15s;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
   }
   .nav-tab:hover { color: var(--text); }
   .nav-tab.active {
@@ -138,15 +140,22 @@
     border-bottom-color: var(--primary);
     background: rgba(59, 130, 246, 0.07);
   }
+  .dirty-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warn);
+    box-shadow: 0 0 8px var(--warn);
+  }
 
   /* Main Container */
-  .container { max-width: 1420px; margin: 0 auto; padding: 20px 24px 48px; }
+  .container { max-width: 1420px; margin: 0 auto; padding: 20px 24px 96px; }
 
   /* Banners */
   .banner {
     border-radius: 10px;
-    padding: 14px 18px;
-    margin-bottom: 18px;
+    padding: 13px 16px;
+    margin-bottom: 16px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -155,6 +164,7 @@
   }
   .banner-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
   .banner-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca; }
+  .banner-ok { background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #a7f3d0; }
 
   /* Grid & Cards */
   .kpi-grid {
@@ -170,8 +180,35 @@
     padding: 15px 16px;
   }
   .kpi-label { color: var(--text-dim); font-size: 12px; font-weight: 500; margin-bottom: 6px; }
-  .kpi-val { font-size: 22px; font-weight: 700; font-family: var(--mono); color: #f8fafc; margin-bottom: 4px; }
+  .kpi-val { font-size: 21px; font-weight: 700; font-family: var(--mono); color: #f8fafc; margin-bottom: 4px; }
   .kpi-sub { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+
+  /* Active Config Summary Grid */
+  .snap-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(275px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .snap-tile {
+    background: linear-gradient(180deg, rgba(30, 41, 59, 0.52) 0%, rgba(15, 23, 42, 0.75) 100%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .snap-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+  .snap-main { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: #f1f5f9; word-break: break-all; }
+  .snap-meta { font-size: 12px; color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
   .card {
     background: var(--bg-card);
@@ -182,14 +219,14 @@
   }
   .card-hdr {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
     margin-bottom: 14px;
   }
-  .card-title { font-size: 15px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px; }
-  .card-desc { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
+  .card-title { font-size: 15px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-desc { font-size: 12.5px; color: var(--text-dim); margin-top: 3px; }
 
   .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
   @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
@@ -217,9 +254,165 @@
   .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
   .btn-ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
   .btn-ok:hover { background: rgba(16, 185, 129, 0.28); }
+  .btn-warn { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
   .btn-danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.4); color: #f87171; }
   .btn-danger:hover { background: rgba(239, 68, 68, 0.28); }
   .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+  .btn-xs { padding: 2px 7px; font-size: 11.5px; border-radius: 5px; }
+
+  /* Segmented Control */
+  .seg-group {
+    display: inline-flex;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .seg-btn.active {
+    background: var(--primary);
+    color: #fff;
+  }
+
+  /* Toggle Switch */
+  .switch-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 15px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid var(--border);
+  }
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 42px;
+    height: 23px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: #334155;
+    border-radius: 999px;
+    transition: 0.18s;
+  }
+  .slider:before {
+    position: absolute;
+    content: "";
+    height: 17px;
+    width: 17px;
+    left: 3px;
+    bottom: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: 0.18s;
+  }
+  .switch input:checked + .slider { background: var(--ok); }
+  .switch input:checked + .slider:before { transform: translateX(19px); }
+
+  /* Quick Preset Chips & Tag Chips */
+  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; align-items: center; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .chip:hover { border-color: var(--primary); color: #93c5fd; }
+  .tag-editor {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    min-height: 37px;
+    padding: 5px 8px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  .tag-editor:focus-within { border-color: var(--border-hi); }
+  .tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    background: rgba(59, 130, 246, 0.18);
+    border: 1px solid rgba(59, 130, 246, 0.4);
+    color: #93c5fd;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .tag-pill button {
+    border: none;
+    background: transparent;
+    color: #93c5fd;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+  }
+  .tag-editor input {
+    border: none !important;
+    background: transparent !important;
+    padding: 2px 4px !important;
+    min-width: 110px;
+    flex: 1;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+
+  /* Collapsible Advanced Sections */
+  details.adv-panel {
+    margin-top: 14px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.45);
+    overflow: hidden;
+  }
+  details.adv-panel > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 11px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #cbd5e1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    user-select: none;
+    background: rgba(30, 41, 59, 0.35);
+  }
+  details.adv-panel > summary::-webkit-details-marker { display: none; }
+  details.adv-panel > summary:hover { background: rgba(30, 41, 59, 0.65); }
+  .adv-arrow { transition: transform 0.16s; display: inline-block; margin-right: 6px; color: var(--text-dim); }
+  details.adv-panel[open] .adv-arrow { transform: rotate(90deg); }
+  .adv-body { padding: 14px; border-top: 1px solid var(--border); }
 
   /* Filter Pills */
   .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -254,16 +447,42 @@
   tr:hover td { background: rgba(30, 41, 59, 0.38); }
   .empty-row { text-align: center; color: var(--text-muted); padding: 24px !important; }
 
-  /* Forms */
+  /* Forms & Modified Highlighting */
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
     gap: 14px;
   }
   .field { display: flex; flex-direction: column; gap: 5px; }
   .field-full { grid-column: 1 / -1; }
-  .field label { font-size: 12.5px; font-weight: 600; color: #cbd5e1; }
+  .field label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #cbd5e1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .unit-tag { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--cyan); }
   .field .hint { font-size: 11.5px; color: var(--text-muted); }
+  .field.is-dirty > input,
+  .field.is-dirty > select,
+  .field.is-dirty .input-row > input,
+  .field.is-dirty .tag-editor,
+  .field.is-dirty .switch-card {
+    border-color: rgba(245, 158, 11, 0.78) !important;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22);
+  }
+  .dirty-tag {
+    font-size: 11px;
+    font-weight: 600;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.14);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
   input[type="text"], input[type="password"], input[type="number"], select, textarea {
     width: 100%;
     background: var(--bg-input);
@@ -276,11 +495,32 @@
     outline: none;
     transition: border-color 0.15s;
   }
-  textarea { font-family: var(--mono); font-size: 12.5px; resize: vertical; min-height: 180px; }
+  textarea { font-family: var(--mono); font-size: 12.5px; resize: vertical; min-height: 185px; }
   input:focus, select:focus, textarea:focus { border-color: var(--border-hi); }
   .input-row { display: flex; gap: 6px; align-items: center; }
-  .checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; margin-top: 4px; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
   .checkbox-row input { width: 16px; height: 16px; accent-color: var(--primary); }
+
+  /* Sticky Unsaved Save Bar */
+  .sticky-save-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 90;
+    width: min(960px, calc(100% - 32px));
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(245, 158, 11, 0.6);
+    border-radius: 12px;
+    padding: 12px 18px;
+    box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
 
   /* Modal */
   .modal-backdrop {
@@ -295,7 +535,7 @@
   }
   .modal {
     width: 100%;
-    max-width: 660px;
+    max-width: 680px;
     max-height: 90vh;
     overflow-y: auto;
     background: var(--bg-card);
@@ -306,16 +546,30 @@
   }
   .modal-ftr { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
 
+  pre.code-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: #cbd5e1;
+    max-height: 300px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
   /* Toast */
   #toast-box {
     position: fixed;
-    bottom: 22px;
+    top: 68px;
     right: 22px;
     z-index: 200;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-width: 420px;
+    max-width: 430px;
   }
   .toast {
     padding: 11px 15px;
@@ -329,7 +583,7 @@
   }
   .toast-ok { border-left: 4px solid var(--ok); }
   .toast-err { border-left: 4px solid var(--err); }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 
   .chart-box { width: 100%; height: 190px; background: rgba(15, 23, 42, 0.55); border-radius: 9px; padding: 10px; border: 1px solid rgba(38, 51, 77, 0.6); }
   .legend-row { display: flex; gap: 16px; font-size: 12px; color: var(--text-dim); }
@@ -371,7 +625,7 @@
       </label>
       <button class="btn btn-sm" id="btn-sync-now" onclick="triggerSyncNow()">立即同步草稿箱</button>
       <button class="btn btn-sm" id="btn-toggle-svc" onclick="toggleServiceRunning()">启停服务</button>
-      <button class="btn btn-sm" onclick="refreshCurrentTab()">刷新</button>
+      <button class="btn btn-sm" onclick="refreshCurrentTab(true)">刷新</button>
       <button class="btn btn-sm btn-danger" onclick="doLogout()">退出</button>
     </div>
   </header>
@@ -379,17 +633,16 @@
   <nav class="nav-bar">
     <button class="nav-tab active" data-tab="overview" onclick="switchTab('overview')">监控与统计总览</button>
     <button class="nav-tab" data-tab="state" onclick="switchTab('state')">数据状态明细</button>
-    <button class="nav-tab" data-tab="routes" onclick="switchTab('routes')">目标路由表管理</button>
-    <button class="nav-tab" data-tab="settings" onclick="switchTab('settings')">协议与邮箱配置</button>
+    <button class="nav-tab" data-tab="routes" onclick="switchTab('routes')">目标路由表管理 <span id="nav-routes-count" class="badge badge-dim" style="padding:0 6px;font-size:11px;">0</span></button>
+    <button class="nav-tab" data-tab="settings" onclick="switchTab('settings')">协议与邮箱配置 <span id="nav-dirty-dot" class="dirty-dot hidden" title="存在未保存的配置修改"></span></button>
     <button class="nav-tab" data-tab="backup" onclick="switchTab('backup')">配置导入导出 & SQLite</button>
   </nav>
 
   <main class="container">
-    <!-- Unconfigured / Engine Error Banners -->
     <div id="unconfigured-banner" class="banner banner-warn hidden">
       <div>
         <strong>当前节点尚未完成初始化运行配置（待机模式）</strong><br/>
-        <span style="font-size: 12.5px;">所有协议、WebSocket、共享邮箱草稿箱与目标路由配置均保存在 SQLite 中。请前往填写配置或直接导入已有配置文件。</span>
+        <span style="font-size: 12.5px;">所有节点、WebSocket、共享邮箱草稿箱与目标路由配置均保存在 SQLite 中。请前往填写配置或一键导入配置文件。</span>
       </div>
       <div style="display: flex; gap: 8px;">
         <button class="btn btn-sm btn-primary" onclick="switchTab('settings')">前往填写配置</button>
@@ -460,7 +713,10 @@
             <div class="card-title">目标路由代号监控与流量分布</div>
             <div class="card-desc">展示各目标代号的目标端口白名单（ports 仅限制连接目标端口）与累计转发统计</div>
           </div>
-          <button class="btn btn-sm" onclick="switchTab('routes')">管理路由表</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" onclick="switchTab('routes')">管理路由表</button>
+            <button class="btn btn-sm" onclick="switchTab('settings')">修改协议配置</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
@@ -468,7 +724,7 @@
               <tr>
                 <th>目标代号</th>
                 <th>归属出口节点</th>
-                <th>目标主机:允许目标端口</th>
+                <th>目标主机 : 允许目标端口</th>
                 <th>状态</th>
                 <th>总请求 / 完成</th>
                 <th>失败 / 安全拦截</th>
@@ -523,7 +779,7 @@
             <div class="card-title">代理数据流状态明细 (SQLite proxy_streams)</div>
             <div class="card-desc">追踪每一条直连与跨邮箱慢代理 TCP/HTTP 连接的完整生命周期</div>
           </div>
-          <div class="pill-group" id="stream-filter-pills">
+          <div class="pill-group">
             <button class="pill active" onclick="setStreamFilter('ALL', this)">全部</button>
             <button class="pill" onclick="setStreamFilter('ACTIVE', this)">进行中</button>
             <button class="pill" onclick="setStreamFilter('COMPLETED', this)">已完成</button>
@@ -611,24 +867,27 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <div class="card-title">静态目的地代号与目标路由表 (SQLite 持久化 · 零停机热生效)</div>
+            <div class="card-title">静态目的地代号与出站目标路由表 (零停机热更新)</div>
             <div class="card-desc">
-              <strong>安全规则：</strong><span class="mono">ports</span> 字段<strong>仅限制出口服务端连接的目标端口</strong>（留空表示不限制目标端口）；来源限制（<span class="mono">source_ips / source_ports / allowed_sources</span>）独立选配，默认留空均不限制来源。
+              <strong>端口与来源解耦规则：</strong><span class="mono">ports</span> <strong>只限制出口服务端连接的目标端口</strong>（留空=不限目标端口）；调用来源限制（<span class="mono">source_ips / source_ports / allowed_sources</span>）独立选配，默认均不限制。
             </div>
           </div>
-          <button class="btn btn-primary" onclick="openRouteModal(null)">+ 新增目标路由</button>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="text" id="route-search-input" placeholder="搜索代号 / 主机 / 备注..." style="width:210px;padding:6px 10px;" oninput="renderRoutesCrudTable()" />
+            <button class="btn btn-primary" onclick="openRouteModal(null)">+ 新增目标路由</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th>启用开关</th>
                 <th>目标代号</th>
-                <th>出口节点 (owner_node)</th>
-                <th>目标地址 (client_ip)</th>
+                <th>出口归属节点</th>
+                <th>目标主机地址 (实际拨号目标)</th>
                 <th>允许目标端口 (ports)</th>
-                <th>独立来源限制 (可选)</th>
+                <th>独立来源限制</th>
                 <th>备注说明</th>
-                <th>状态</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -638,195 +897,350 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 4: RUNTIME SETTINGS ==================== -->
+    <!-- ==================== TAB 4: REDESIGNED RUNTIME SETTINGS ==================== -->
     <section id="tab-settings" class="hidden">
-      <div class="card">
-        <div class="card-hdr">
+      <!-- Read-Only Active Running Config Summary Tiles -->
+      <div class="card" style="padding: 15px 18px;">
+        <div class="card-hdr" style="margin-bottom: 12px;">
           <div>
-            <div class="card-title">1. 服务开关与节点拓扑标识 ([node])</div>
-            <div class="card-desc">引导信息：Web 管理端监听于 <span id="boot-web-addr" class="mono">-</span> · SQLite 文件：<span id="boot-db-path" class="mono">-</span></div>
-          </div>
-          <span class="badge badge-info" id="cfg-rev-badge">版本 v1</span>
-        </div>
-        <div class="form-grid">
-          <div class="field field-full">
-            <label class="checkbox-row">
-              <input type="checkbox" id="cfg-enabled" />
-              <span>启用并运行代理与草稿箱同步服务（保存后立即热启动或热重载）</span>
-            </label>
-          </div>
-          <div class="field">
-            <label>本机节点标识 (node_id)</label>
-            <input type="text" id="cfg-node-id" placeholder="例如: server_a" class="mono" />
-            <span class="hint">对端服务端只需将 node_id 与 peer_nodes 互换</span>
-          </div>
-          <div class="field">
-            <label>对端节点列表 (peer_nodes，逗号分隔)</label>
-            <input type="text" id="cfg-peer-nodes" placeholder="例如: server_b" class="mono" />
-          </div>
-          <div class="field">
-            <label>容器宿主机 localhost 映射别名 (可选)</label>
-            <div class="input-row">
-              <input type="text" id="cfg-localhost-alias" placeholder="留空默认 127.0.0.1" class="mono" />
-              <button type="button" class="btn btn-sm" onclick="document.getElementById('cfg-localhost-alias').value='host.docker.internal'">填入 Docker 宿主机</button>
+            <div class="card-title">
+              当前生效运行配置快照
+              <span class="badge badge-info" id="cfg-rev-badge">SQLite v1</span>
+              <span class="badge badge-dim" id="cfg-updated-badge">更新于 -</span>
             </div>
-            <span class="hint">Docker 容器内运行且需访问宿主机端口服务时填 host.docker.internal</span>
+            <div class="card-desc">
+              启动引导 (<span class="mono">server.toml</span>)：Web 管理端 <span id="boot-web-addr" class="mono">-</span> · SQLite 数据文件 <span id="boot-db-path" class="mono">-</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onclick="forceReloadSettingsFromServer()">从数据库重新加载</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('backup')">配置导入 / 导出</button>
+          </div>
+        </div>
+
+        <div class="snap-grid" style="margin-bottom:0;">
+          <div class="snap-tile">
+            <div class="snap-head"><span>节点拓扑</span><span id="snap-svc-badge" class="badge badge-ok">启用</span></div>
+            <div class="snap-main" id="snap-topology">-</div>
+            <div class="snap-meta" id="snap-localhost">localhost → 127.0.0.1</div>
+          </div>
+          <div class="snap-tile">
+            <div class="snap-head">
+              <span>客户端 WebSocket 接入</span>
+              <button type="button" class="btn btn-xs" onclick="copySecretDirect('ws')">复制 Token</button>
+            </div>
+            <div class="snap-main" id="snap-ws-addr">-</div>
+            <div class="snap-meta" id="snap-ws-meta">Token: ••••••</div>
+          </div>
+          <div class="snap-tile">
+            <div class="snap-head">
+              <span>草稿箱邮件加密总线</span>
+              <button type="button" class="btn btn-xs" onclick="copySecretDirect('psk')">复制 PSK</button>
+            </div>
+            <div class="snap-main" id="snap-mail-main">-</div>
+            <div class="snap-meta" id="snap-mail-meta">轮询: 60s · 附件: 45 MiB</div>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-hdr">
-          <div>
-            <div class="card-title">2. 外部通信协议配置 (EWSP/1.0 — 发送客户端 WebSocket 接入)</div>
-            <div class="card-desc">全局来源限制默认留空（不限制客户端源 IP 和源端口，仅校验 auth_token）</div>
-          </div>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label>WebSocket 监听地址 (listen_addr)</label>
-            <input type="text" id="cfg-ws-addr" placeholder="0.0.0.0:36001" class="mono" />
-          </div>
-          <div class="field">
-            <label>客户端鉴权密钥 (auth_token)</label>
-            <div class="input-row">
-              <input type="password" id="cfg-ws-token" class="mono" />
-              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-ws-token')">显隐</button>
-              <button type="button" class="btn btn-sm" onclick="generateHexInto('cfg-ws-token', 12)">随机生成</button>
-            </div>
-          </div>
-          <div class="field">
-            <label>握手超时时间 (秒)</label>
-            <input type="number" id="cfg-ws-timeout" min="1" max="300" />
-          </div>
-          <div class="field">
-            <label>单帧最大字节数 (默认 128 MiB)</label>
-            <input type="number" id="cfg-ws-max-frame" min="65536" class="mono" />
-          </div>
-          <div class="field">
-            <label>可选全局客户端源 IP 白名单 (逗号分隔)</label>
-            <input type="text" id="cfg-ws-sips" placeholder="留空=不限制，支持 localhost, 10.10.1.0/24" class="mono" />
-          </div>
-          <div class="field">
-            <label>可选全局客户端源端口白名单 (逗号分隔)</label>
-            <input type="text" id="cfg-ws-sports" placeholder="留空=不限制客户端源端口" class="mono" />
-          </div>
-          <div class="field">
-            <label>可选 WSS TLS 证书路径 (PEM)</label>
-            <input type="text" id="cfg-ws-cert" placeholder="留空使用 ws:// 明文或内网隧道" class="mono" />
-          </div>
-          <div class="field">
-            <label>可选 WSS TLS 私钥路径 (PEM)</label>
-            <input type="text" id="cfg-ws-key" placeholder="留空使用 ws://" class="mono" />
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-hdr">
-          <div>
-            <div class="card-title">3. 内部通信协议配置 (IMBP/2.0 — 共享邮箱草稿箱 45MB 加密附件总线)</div>
-            <div class="card-desc">共享同一草稿箱的所有服务端必须使用完全相同的 64 位十六进制 psk_hex 主密钥</div>
-          </div>
-          <button type="button" class="btn btn-sm btn-ok" id="btn-test-mail" onclick="testMailConnection()">测试邮箱连通性</button>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label>草稿箱存储驱动 (driver)</label>
-            <select id="cfg-mail-driver" onchange="updateMailDriverFields()">
-              <option value="imap">imap — 真实 IMAPS 共享邮箱草稿箱</option>
-              <option value="dir">dir — 本地共享目录模拟草稿箱 (联调测试)</option>
-            </select>
-          </div>
-          <div class="field field-imap">
-            <label>IMAPS 服务器主机 (imap_host)</label>
-            <input type="text" id="cfg-imap-host" placeholder="mail.example.com" class="mono" />
-          </div>
-          <div class="field field-imap">
-            <label>IMAPS 端口 (imap_port)</label>
-            <input type="number" id="cfg-imap-port" min="1" max="65535" class="mono" />
-          </div>
-          <div class="field field-imap">
-            <label>共享邮箱账号 (imap_user)</label>
-            <input type="text" id="cfg-imap-user" placeholder="user@example.com" class="mono" />
-          </div>
-          <div class="field field-imap">
-            <label>邮箱密码 / IMAP 授权码 (imap_password)</label>
-            <div class="input-row">
-              <input type="password" id="cfg-imap-pwd" class="mono" />
-              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-imap-pwd')">显隐</button>
-            </div>
-          </div>
-          <div class="field field-imap">
-            <label>草稿箱文件夹名称 (drafts_folder)</label>
-            <input type="text" id="cfg-drafts-folder" placeholder="Drafts / 草稿箱 / &g0l6P3ux- (支持自动识别)" class="mono" />
-          </div>
-          <div class="field field-imap">
-            <label>TLS 证书校验</label>
-            <label class="checkbox-row">
-              <input type="checkbox" id="cfg-accept-invalid-certs" />
-              <span>允许自签名/内网无效证书 (accept_invalid_certs)</span>
-            </label>
-          </div>
-          <div class="field field-dir hidden">
-            <label>本地共享模拟草稿目录 (mock_dir_path)</label>
-            <input type="text" id="cfg-mock-dir" placeholder="./.mock_drafts" class="mono" />
-          </div>
-
-          <div class="field field-full">
-            <label>256-bit 预共享主密钥 (psk_hex，64 位十六进制，两端必须严格一致)</label>
-            <div class="input-row">
-              <input type="password" id="cfg-psk-hex" class="mono" />
-              <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-psk-hex')">显隐</button>
-              <button type="button" class="btn btn-sm" onclick="generateHexInto('cfg-psk-hex', 32)">随机生成 64 位密钥</button>
-              <button type="button" class="btn btn-sm" onclick="copyFieldValue('cfg-psk-hex')">复制</button>
+      <div id="settings-form-wrap">
+        <!-- SECTION 1: NODE TOPOLOGY -->
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <div class="card-title">1. 节点拓扑与引擎开关 <span class="badge badge-dim">[node]</span></div>
+              <div class="card-desc">定义本服务端节点 ID、共享同一草稿箱的对端节点列表，以及容器环境下的宿主机地址映射</div>
             </div>
           </div>
 
-          <div class="field">
-            <label>草稿定时轮询周期 (秒，默认 60)</label>
-            <input type="number" id="cfg-poll-secs" min="1" max="86400" />
-          </div>
-          <div class="field">
-            <label>防并发随机抖动上限 (秒，默认 5)</label>
-            <input type="number" id="cfg-jitter-secs" min="0" max="120" />
-          </div>
-          <div class="field">
-            <label>单封邮件二进制附件上限 (字节，默认 45 MiB)</label>
-            <input type="number" id="cfg-max-att" min="20480" class="mono" />
-          </div>
-          <div class="field">
-            <label>大载荷自动分片阈值 (字节，默认 44 MiB)</label>
-            <input type="number" id="cfg-max-frag" min="1024" class="mono" />
-          </div>
-          <div class="field">
-            <label>ARQ 等待对端 ACK 超时 (秒)</label>
-            <input type="number" id="cfg-ack-timeout" min="5" />
-          </div>
-          <div class="field">
-            <label>ARQ 最大重传次数</label>
-            <input type="number" id="cfg-max-retries" min="0" max="20" />
-          </div>
-          <div class="field">
-            <label>出站目标连接超时 (秒)</label>
-            <input type="number" id="cfg-proxy-conn-timeout" min="1" />
-          </div>
-          <div class="field">
-            <label>同周期快速响应采集窗口 (毫秒)</label>
-            <input type="number" id="cfg-proxy-init-wait" min="50" />
-          </div>
-          <div class="field">
-            <label>长连接空闲超时 (秒)</label>
-            <input type="number" id="cfg-proxy-idle" min="5" />
-          </div>
-          <div class="field">
-            <label>僵尸草稿 TTL 自动清理时间 (秒)</label>
-            <input type="number" id="cfg-draft-ttl" min="60" />
+          <div class="form-grid">
+            <div class="field field-full" id="fld-enabled">
+              <div class="switch-card">
+                <div>
+                  <div style="font-weight:700;color:#f1f5f9;">启用代理与草稿箱定时同步引擎</div>
+                  <div style="font-size:12px;color:var(--text-dim);">开启后自动运行 WebSocket 接入监听与草稿箱轮询；关闭则进入待机维护模式</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="cfg-enabled" onchange="evaluateConfigDirty()" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="field" id="fld-node-id">
+              <label><span>本机节点标识 (node_id) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-node-id" placeholder="例如: server_a" class="mono" oninput="evaluateConfigDirty()" />
+              <span class="hint">全局唯一节点名（对端部署时与对端节点互换）</span>
+            </div>
+
+            <div class="field" id="fld-peer-nodes">
+              <label><span>对端节点列表 (peer_nodes) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <div class="tag-editor" id="peer-tags-box" onclick="document.getElementById('peer-tag-input').focus()">
+                <span id="peer-tags-list" style="display:contents;"></span>
+                <input type="text" id="peer-tag-input" placeholder="输入节点名按回车添加..." onkeydown="handlePeerTagKey(event)" onblur="commitPendingPeerTag()" />
+              </div>
+              <span class="hint">输入节点名后按 Enter 或逗号添加，点击 × 移除</span>
+            </div>
+
+            <div class="field" id="fld-localhost-alias">
+              <label><span>容器宿主机 localhost 别名 (可选)</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-localhost-alias" placeholder="留空默认解析为 127.0.0.1" class="mono" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <span class="hint">快捷填入：</span>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-localhost-alias', 'host.docker.internal')">Docker 宿主机 (host.docker.internal)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-localhost-alias', '')">清空 (127.0.0.1)</button>
+              </div>
+            </div>
           </div>
         </div>
-        <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px;">
-          <button type="button" class="btn" onclick="loadConfigIntoForm()">重置未保存修改</button>
-          <button type="button" class="btn btn-primary" onclick="saveFullConfig()">保存配置至 SQLite 并热生效</button>
+
+        <!-- SECTION 2: EXTERNAL WEBSOCKET -->
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <div class="card-title">2. 外部客户端接入协议 <span class="badge badge-dim">[ws] · EWSP/1.0</span></div>
+              <div class="card-desc">发送端 Python 客户端通过有状态 WebSocket 接入本服务端时使用的监听端口与鉴权 Token</div>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field" id="fld-ws-addr">
+              <label><span>WebSocket 监听地址 (listen_addr) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-ws-addr" placeholder="0.0.0.0:36001" class="mono" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <button type="button" class="chip" onclick="setFieldVal('cfg-ws-addr', '0.0.0.0:36001')">0.0.0.0:36001</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-ws-addr', '127.0.0.1:36001')">仅本机 127.0.0.1:36001</button>
+              </div>
+            </div>
+
+            <div class="field" id="fld-ws-token">
+              <label><span>客户端接入鉴权密钥 (auth_token) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <div class="input-row">
+                <input type="password" id="cfg-ws-token" class="mono" oninput="evaluateConfigDirty()" />
+                <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-ws-token')">显隐</button>
+                <button type="button" class="btn btn-sm" onclick="copyFieldValue('cfg-ws-token')">复制</button>
+                <button type="button" class="btn btn-sm" onclick="generateSecretSafe('cfg-ws-token', 12, 'WebSocket 鉴权 Token')">随机生成</button>
+              </div>
+              <span class="hint">修改 Token 支持零停机热更新</span>
+            </div>
+          </div>
+
+          <details class="adv-panel" id="ws-adv-details">
+            <summary>
+              <span><i class="adv-arrow">▶</i>高级接入安全、全局客户端来源限制与 WSS (TLS) 证书</span>
+              <span class="badge badge-dim" id="ws-adv-summary-badge">明文 WS · 默认不限来源 · 单帧 128 MiB</span>
+            </summary>
+            <div class="adv-body">
+              <div class="form-grid">
+                <div class="field" id="fld-ws-sips">
+                  <label><span>全局客户端源 IP 白名单 (source_ips)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="text" id="cfg-ws-sips" placeholder="留空=不限制来源 IP (如: localhost, 10.10.1.0/24)" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ws-sports">
+                  <label><span>全局客户端源端口白名单 (source_ports)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="text" id="cfg-ws-sports" placeholder="留空=不限制客户端源端口" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ws-cert">
+                  <label><span>WSS TLS 证书路径 (PEM，可选)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="text" id="cfg-ws-cert" placeholder="留空使用 ws://，如: /etc/smtpp/certs/server.crt" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ws-key">
+                  <label><span>WSS TLS 私钥路径 (PEM，可选)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="text" id="cfg-ws-key" placeholder="留空使用 ws://，如: /etc/smtpp/certs/server.key" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ws-timeout">
+                  <label><span>AUTH 握手超时 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-ws-timeout" min="1" max="300" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ws-max-frame">
+                  <label>
+                    <span>单帧大小上限 (字节)</span>
+                    <span class="unit-tag" id="unit-ws-frame">128.0 MiB</span>
+                  </label>
+                  <input type="number" id="cfg-ws-max-frame" min="65536" class="mono" oninput="evaluateConfigDirty()" />
+                  <div class="chip-row">
+                    <button type="button" class="chip" onclick="setFieldVal('cfg-ws-max-frame', 67108864)">64 MiB</button>
+                    <button type="button" class="chip" onclick="setFieldVal('cfg-ws-max-frame', 134217728)">128 MiB (默认)</button>
+                    <button type="button" class="chip" onclick="setFieldVal('cfg-ws-max-frame', 268435456)">256 MiB</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- SECTION 3: INTERNAL MAILBOX & CRYPTO -->
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <div class="card-title">3. 共享邮箱草稿箱与加密总线 <span class="badge badge-dim">[mail] · IMBP/2.0</span></div>
+              <div class="card-desc">两端服务端共享同一个邮箱草稿箱，使用完全一致的 64 位十六进制预共享主密钥加密附件通信</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div class="seg-group" id="mail-driver-seg">
+                <button type="button" class="seg-btn active" data-drv="imap" onclick="selectMailDriver('imap')">IMAPS 共享邮箱</button>
+                <button type="button" class="seg-btn" data-drv="dir" onclick="selectMailDriver('dir')">本地目录模拟</button>
+              </div>
+              <input type="hidden" id="cfg-mail-driver" value="imap" />
+              <button type="button" class="btn btn-sm btn-ok" id="btn-test-mail" onclick="testMailConnection()">测试邮箱连通性</button>
+            </div>
+          </div>
+
+          <!-- Persistent Inline Mailbox Test Result Box -->
+          <div id="mail-test-result-box" class="banner hidden" style="margin-bottom: 14px; font-size: 13px;"></div>
+
+          <div class="form-grid">
+            <div class="field field-imap" id="fld-imap-host">
+              <label><span>IMAPS 服务器主机 (imap_host) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-imap-host" placeholder="例如: imap.example.com" class="mono" oninput="evaluateConfigDirty()" />
+              <div id="imap-host-smart-tip" class="chip-row hidden"></div>
+            </div>
+
+            <div class="field field-imap" id="fld-imap-port">
+              <label><span>IMAPS 端口 (imap_port) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="number" id="cfg-imap-port" min="1" max="65535" class="mono" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <button type="button" class="chip" onclick="setFieldVal('cfg-imap-port', 993)">993 (标准 IMAPS SSL)</button>
+              </div>
+            </div>
+
+            <div class="field field-imap" id="fld-imap-user">
+              <label><span>共享邮箱账号 (imap_user) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-imap-user" placeholder="user@example.com" class="mono" oninput="evaluateConfigDirty()" />
+            </div>
+
+            <div class="field field-imap" id="fld-imap-pwd">
+              <label><span>邮箱密码 / IMAP 授权码 (imap_password) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <div class="input-row">
+                <input type="password" id="cfg-imap-pwd" class="mono" oninput="evaluateConfigDirty()" />
+                <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-imap-pwd')">显隐</button>
+                <button type="button" class="btn btn-sm" onclick="copyFieldValue('cfg-imap-pwd')">复制</button>
+              </div>
+            </div>
+
+            <div class="field field-imap" id="fld-drafts-folder">
+              <label><span>草稿箱文件夹名称 (drafts_folder)</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-drafts-folder" placeholder="支持自动识别 Drafts / 草稿箱" class="mono" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <button type="button" class="chip" onclick="setFieldVal('cfg-drafts-folder', 'Drafts')">Drafts (自动识别中英文)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-drafts-folder', '草稿箱')">草稿箱</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-drafts-folder', '[Gmail]/Drafts')">[Gmail]/Drafts</button>
+              </div>
+            </div>
+
+            <div class="field field-imap" id="fld-accept-certs">
+              <label><span>IMAPS 服务端证书校验</span><span class="dirty-tag hidden">已修改</span></label>
+              <label class="checkbox-row" style="height:37px;">
+                <input type="checkbox" id="cfg-accept-invalid-certs" onchange="evaluateConfigDirty()" />
+                <span>允许自签名或内网证书 (accept_invalid_certs)</span>
+              </label>
+            </div>
+
+            <div class="field field-dir hidden field-full" id="fld-mock-dir">
+              <label><span>本地共享模拟草稿箱目录路径 (mock_dir_path) *</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="text" id="cfg-mock-dir" placeholder="./.mock_drafts" class="mono" oninput="evaluateConfigDirty()" />
+              <span class="hint">单机联调时将两端服务指向同一个本地文件夹即可零邮箱验证协议</span>
+            </div>
+
+            <div class="field field-full" id="fld-psk-hex">
+              <label>
+                <span>256-bit 预共享加密主密钥 (psk_hex，两端必须严格一致) *</span>
+                <span style="display:flex;gap:8px;align-items:center;">
+                  <span class="unit-tag" id="psk-len-badge">64/64 hex ✓</span>
+                  <span class="dirty-tag hidden">已修改</span>
+                </span>
+              </label>
+              <div class="input-row">
+                <input type="password" id="cfg-psk-hex" class="mono" oninput="evaluateConfigDirty()" />
+                <button type="button" class="btn btn-sm" onclick="toggleInputType('cfg-psk-hex')">显隐</button>
+                <button type="button" class="btn btn-sm" onclick="copyFieldValue('cfg-psk-hex')">复制</button>
+                <button type="button" class="btn btn-sm" onclick="generateSecretSafe('cfg-psk-hex', 32, '256-bit 预共享主密钥 psk_hex')">随机生成 64 位密钥</button>
+              </div>
+            </div>
+
+            <div class="field" id="fld-poll-secs">
+              <label>
+                <span>草稿箱定时轮询周期 (秒)</span>
+                <span class="unit-tag" id="unit-poll-secs">= 1 分 0 秒</span>
+              </label>
+              <input type="number" id="cfg-poll-secs" min="1" max="86400" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 60)">60s (标准)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 120)">120s (2分)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 180)">180s (3分)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 300)">300s (5分)</button>
+              </div>
+            </div>
+
+            <div class="field" id="fld-jitter-secs">
+              <label><span>防撞车随机抖动窗口 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+              <input type="number" id="cfg-jitter-secs" min="0" max="120" oninput="evaluateConfigDirty()" />
+              <span class="hint">每轮自动叠加 0~N 秒随机偏移，防止两端同时抢占同一邮箱连接</span>
+            </div>
+          </div>
+
+          <details class="adv-panel" id="mail-adv-details">
+            <summary>
+              <span><i class="adv-arrow">▶</i>高级大文件附件上限、ARQ 可靠重传与出站 TCP 代理超时</span>
+              <span class="badge badge-dim" id="mail-adv-summary-badge">附件上限 45.0 MiB · 分片 44.0 MiB · 重试 3 次</span>
+            </summary>
+            <div class="adv-body">
+              <div class="chip-row" style="margin-bottom: 12px;">
+                <span class="hint">邮箱附件大小一键预设：</span>
+                <button type="button" class="chip" onclick="applyAttachmentPreset(45, 44)">45 MiB 大附件 (默认)</button>
+                <button type="button" class="chip" onclick="applyAttachmentPreset(25, 24)">25 MiB 常规企业邮箱</button>
+                <button type="button" class="chip" onclick="applyAttachmentPreset(10, 9)">10 MiB 严格限额邮箱</button>
+              </div>
+              <div class="form-grid">
+                <div class="field" id="fld-max-att">
+                  <label>
+                    <span>单封邮件二进制附件上限 (字节)</span>
+                    <span class="unit-tag" id="unit-max-att">45.00 MiB</span>
+                  </label>
+                  <input type="number" id="cfg-max-att" min="20480" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-max-frag">
+                  <label>
+                    <span>超大载荷自动分片阈值 (字节)</span>
+                    <span class="unit-tag" id="unit-max-frag">44.00 MiB</span>
+                  </label>
+                  <input type="number" id="cfg-max-frag" min="1024" class="mono" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-ack-timeout">
+                  <label><span>ARQ 等待对端 ACK 超时 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-ack-timeout" min="5" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-max-retries">
+                  <label><span>ARQ 最大重传次数</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-max-retries" min="0" max="20" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-proxy-conn-timeout">
+                  <label><span>出口连接目标主机超时 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-proxy-conn-timeout" min="1" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-proxy-init-wait">
+                  <label><span>同周期快速响应采集窗口 (毫秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-proxy-init-wait" min="50" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-proxy-idle">
+                  <label><span>长连接 TCP 会话空闲超时 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-proxy-idle" min="5" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-draft-ttl">
+                  <label><span>僵尸草稿 TTL 自动回收时间 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-draft-ttl" min="60" oninput="evaluateConfigDirty()" />
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+            <span id="form-clean-hint" style="font-size: 12.5px; color: var(--text-muted);">当前表单与 SQLite 数据库已同步，无未保存修改</span>
+            <div style="display: flex; gap: 10px;">
+              <button type="button" class="btn" id="btn-reset-form" onclick="discardConfigEdits()" disabled>放弃未保存修改</button>
+              <button type="button" class="btn btn-primary" id="btn-save-cfg" onclick="saveFullConfig()">保存配置至 SQLite 并热生效</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -837,23 +1251,27 @@
         <div class="card">
           <div class="card-hdr">
             <div>
-              <div class="card-title">配置导出与对端节点快速克隆</div>
-              <div class="card-desc">支持导出本节点完整配置，或自动互换 node_id/peer_nodes 生成对端镜像配置</div>
+              <div class="card-title">在线配置预览、导出与对端镜像生成</div>
+              <div class="card-desc">直接查看或一键复制本机 / 对端镜像配置文本，亦可下载配置文件备份</div>
             </div>
           </div>
-          <div style="display: flex; flex-direction: column; gap: 12px;">
-            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-              <button class="btn btn-primary" onclick="downloadConfigExport('toml', false)">导出当前节点配置 (.toml)</button>
-              <button class="btn btn-primary" onclick="downloadConfigExport('json', false)">导出当前节点配置 (.json)</button>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div class="seg-group" id="exp-target-seg">
+              <button type="button" class="seg-btn active" data-peer="false" onclick="switchExportPreview(false, null)">本节点当前配置</button>
+              <button type="button" class="seg-btn" data-peer="true" onclick="switchExportPreview(true, null)">对端节点镜像配置 (Peer)</button>
             </div>
-            <div style="padding: 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;">
-              <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px; color: #93c5fd;">一键生成对端节点镜像配置 (Peer Mirror)</div>
-              <div style="font-size: 12px; color: var(--text-dim); margin-bottom: 10px;">自动互换本机与对端节点标识，完整保留相同的共享邮箱、64位 psk_hex 主密钥及目标路由表，可直接导入另一台服务端。</div>
-              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <button class="btn btn-sm btn-ok" onclick="downloadConfigExport('toml', true)">导出对端镜像配置 (.toml)</button>
-                <button class="btn btn-sm btn-ok" onclick="downloadConfigExport('json', true)">导出对端镜像配置 (.json)</button>
-              </div>
+            <div class="seg-group" id="exp-fmt-seg">
+              <button type="button" class="seg-btn active" data-fmt="toml" onclick="switchExportPreview(null, 'toml')">TOML</button>
+              <button type="button" class="seg-btn" data-fmt="json" onclick="switchExportPreview(null, 'json')">JSON</button>
             </div>
+          </div>
+
+          <pre class="code-box" id="export-live-preview">正在加载配置预览...</pre>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+            <button class="btn btn-sm btn-ok" onclick="copyExportPreviewText()">一键复制上方配置全文</button>
+            <button class="btn btn-sm btn-primary" onclick="downloadCurrentPreviewConfig()">下载上方配置文件</button>
           </div>
         </div>
 
@@ -875,12 +1293,13 @@
       <div class="card">
         <div class="card-hdr">
           <div>
-            <div class="card-title">导入配置文件 (支持 TOML 或 JSON)</div>
-            <div class="card-desc">选择本地 .toml / .json 配置文件或直接粘贴内容，校验无误后写入 SQLite 并立即热生效</div>
+            <div class="card-title">导入配置文件 (自动识别 TOML 或 JSON)</div>
+            <div class="card-desc">选择本地 .toml / .json 配置文件或直接粘贴内容，支持先校验预览结构再一键写入 SQLite 热生效</div>
           </div>
-          <div>
+          <div style="display:flex;gap:8px;">
             <input type="file" id="import-file-input" accept=".toml,.json,.txt" style="display:none" onchange="handleImportFileChosen(this)" />
             <button class="btn btn-sm" onclick="document.getElementById('import-file-input').click()">选择本地文件 (.toml / .json)</button>
+            <button class="btn btn-sm" onclick="document.getElementById('import-textarea').value='';document.getElementById('import-preview-box').classList.add('hidden');">清空输入框</button>
           </div>
         </div>
         <div class="field" style="margin-bottom: 12px;">
@@ -892,16 +1311,16 @@
             <span>导入后立即启用并启动运行服务 (enabled = true)</span>
           </label>
           <div style="display: flex; gap: 10px;">
-            <button class="btn" onclick="submitConfigImport(true)">校验格式并预览</button>
+            <button class="btn" onclick="submitConfigImport(true)">校验格式并预览差异</button>
             <button class="btn btn-primary" onclick="submitConfigImport(false)">确认导入并热生效</button>
           </div>
         </div>
-        <div id="import-preview-box" class="hidden" style="margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--bg-input); border: 1px solid var(--border); font-family: var(--mono); font-size: 12.5px;"></div>
+        <div id="import-preview-box" class="hidden" style="margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--bg-input); border: 1px solid var(--border); font-size: 13px;"></div>
       </div>
 
       <div class="card">
         <div class="card-hdr">
-          <div class="card-title">SQLite 配置变更版本历史 (config_history)</div>
+          <div class="card-title">SQLite 配置变更审计版本历史 (config_history)</div>
         </div>
         <div class="table-wrap">
           <table>
@@ -914,63 +1333,113 @@
       </div>
     </section>
   </main>
+
+  <!-- Floating Sticky Unsaved Changes Bar -->
+  <div id="sticky-dirty-bar" class="sticky-save-bar hidden">
+    <div>
+      <div style="font-weight:700;color:#fde68a;font-size:13.5px;" id="sticky-dirty-title">检测到未保存的配置更改</div>
+      <div style="font-size:12px;color:var(--text-dim);" id="sticky-dirty-fields">修改项：-</div>
+    </div>
+    <div style="display:flex;gap:10px;">
+      <button type="button" class="btn btn-sm" onclick="discardConfigEdits()">放弃修改</button>
+      <button type="button" class="btn btn-sm btn-primary" onclick="saveFullConfig()">保存至 SQLite 并热生效</button>
+    </div>
+  </div>
 </div>
 
 <!-- ==================== ROUTE MODAL ==================== -->
 <div id="route-modal-backdrop" class="modal-backdrop hidden">
   <div class="modal">
     <div class="card-hdr">
-      <div class="card-title" id="route-modal-title">新增目标路由</div>
+      <div>
+        <div class="card-title" id="route-modal-title">新增目标路由</div>
+        <div class="card-desc">配置目标逻辑代号与出口服务端连接的目标地址及允许的目标端口</div>
+      </div>
       <button class="btn btn-sm" onclick="closeRouteModal()">关闭</button>
     </div>
     <input type="hidden" id="rm-orig-codename" />
     <div class="form-grid">
       <div class="field">
-        <label>目标代号 (codename) *</label>
+        <label><span>目标代号 (codename) *</span></label>
         <input type="text" id="rm-codename" placeholder="例如: B_SERVER" class="mono" />
         <span class="hint">仅限字母、数字、下划线 _ 与连字符 -</span>
       </div>
       <div class="field">
-        <label>出口归属服务端 (owner_node) *</label>
-        <input type="text" id="rm-owner" placeholder="例如: server_b" class="mono" />
-        <span class="hint">由该节点负责向目标主机发起出站 TCP 连接</span>
+        <label><span>出口归属服务端 (owner_node) *</span></label>
+        <select id="rm-owner-select" onchange="onRouteOwnerSelectChange()" class="mono"></select>
+        <input type="text" id="rm-owner-custom" placeholder="输入自定义节点标识..." class="mono hidden" style="margin-top:6px;" />
+        <span class="hint">由该节点负责向目标主机发起真实 TCP 出站连接</span>
       </div>
       <div class="field">
-        <label>目标主机地址 (client_ip) *</label>
+        <label><span>目标主机地址 (client_ip) *</span></label>
         <input type="text" id="rm-host" placeholder="localhost / 10.10.1.12 / 域名" class="mono" />
-        <span class="hint">填 localhost 表示出口服务端本机地址（或宿主机别名）</span>
+        <div class="chip-row">
+          <button type="button" class="chip" onclick="document.getElementById('rm-host').value='localhost'">localhost (出口本机/宿主机)</button>
+        </div>
       </div>
       <div class="field">
-        <label>允许连接的目标端口 (ports，逗号分隔)</label>
+        <label><span>允许连接的目标端口 (ports)</span></label>
         <input type="text" id="rm-ports" placeholder="留空=不限制目标端口，如: 3000, 3001" class="mono" />
         <span class="hint">仅限制出口连接的目标端口，绝不限制客户端来源端口</span>
       </div>
       <div class="field field-full">
-        <label>备注说明 (description)</label>
+        <label><span>备注说明 (description)</span></label>
         <input type="text" id="rm-desc" placeholder="例如: Zone B 核心业务 Web 端口服务" />
       </div>
-      <div class="field">
-        <label>独立来源 IP 限制 (source_ips，可选)</label>
-        <input type="text" id="rm-sips" placeholder="默认留空=不限制来源 IP" class="mono" />
-      </div>
-      <div class="field">
-        <label>独立来源端口限制 (source_ports，可选)</label>
-        <input type="text" id="rm-sports" placeholder="默认留空=不限制来源端口" class="mono" />
-      </div>
       <div class="field field-full">
-        <label>允许调用者身份白名单 (allowed_sources，可选，逗号分隔)</label>
-        <input type="text" id="rm-asrc" placeholder="默认留空=不限制调用者身份 (可填 source_id 或 node_id)" class="mono" />
-      </div>
-      <div class="field field-full">
-        <label class="checkbox-row">
-          <input type="checkbox" id="rm-enabled" checked />
-          <span>启用该条目标路由</span>
-        </label>
+        <div class="switch-card" style="padding: 9px 13px;">
+          <span style="font-weight:600;font-size:13px;">启用该条目标路由</span>
+          <label class="switch">
+            <input type="checkbox" id="rm-enabled" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
     </div>
+
+    <details class="adv-panel" id="rm-source-adv">
+      <summary>
+        <span><i class="adv-arrow">▶</i>独立调用来源限制（可选，默认全部留空 = 不限制来源）</span>
+        <span class="badge badge-dim">按需配置</span>
+      </summary>
+      <div class="adv-body">
+        <div class="form-grid">
+          <div class="field">
+            <label><span>允许的客户端源 IP / CIDR (source_ips)</span></label>
+            <input type="text" id="rm-sips" placeholder="留空=不限制，如: localhost, 10.10.1.0/24" class="mono" />
+          </div>
+          <div class="field">
+            <label><span>允许的客户端源端口 (source_ports)</span></label>
+            <input type="text" id="rm-sports" placeholder="留空=不限制客户端源端口" class="mono" />
+          </div>
+          <div class="field field-full">
+            <label><span>允许的调用者身份白名单 (allowed_sources，逗号分隔)</span></label>
+            <input type="text" id="rm-asrc" placeholder="留空=不限制 (可填客户端 source_id 或入口 node_id)" class="mono" />
+          </div>
+        </div>
+      </div>
+    </details>
+
     <div class="modal-ftr">
       <button class="btn" onclick="closeRouteModal()">取消</button>
       <button class="btn btn-primary" onclick="saveRouteFromModal()">保存路由并热生效</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== CLIENT COMMAND HELPER MODAL ==================== -->
+<div id="cmd-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="card-hdr">
+      <div>
+        <div class="card-title" id="cmd-modal-title">客户端代理调用命令示例</div>
+        <div class="card-desc">已自动填入当前节点的鉴权 Token 与所选路由代号</div>
+      </div>
+      <button class="btn btn-sm" onclick="document.getElementById('cmd-modal-backdrop').classList.add('hidden')">关闭</button>
+    </div>
+    <pre class="code-box" id="cmd-modal-code" style="max-height:340px;"></pre>
+    <div class="modal-ftr">
+      <button class="btn btn-primary" onclick="copyTextWithToast(document.getElementById('cmd-modal-code').textContent, '已复制客户端调用命令')">一键复制命令</button>
     </div>
   </div>
 </div>
@@ -980,11 +1449,19 @@
 <script>
   let currentTab = 'overview';
   let latestOverview = null;
-  let loadedConfig = null;
+  let baselineConfig = null;
+  let baselineRevision = 0;
+  let baselineUpdatedMs = 0;
+  let peerTagsState = [];
+  let configDirty = false;
+
   let streamFilter = 'ALL';
   let bundleFilter = 'ALL';
   let eventFilter = 'ALL';
   let nextSyncAtMs = 0;
+
+  let expPreviewPeer = false;
+  let expPreviewFmt = 'toml';
 
   function showToast(msg, ok = true) {
     const box = document.getElementById('toast-box');
@@ -1015,6 +1492,16 @@
     return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
+  function fmtDurationSecs(secs) {
+    const s = Math.max(0, Number(secs || 0));
+    if (s < 60) return `${s} 秒`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    if (m < 60) return rem > 0 ? `${m} 分 ${rem} 秒` : `${m} 分钟`;
+    const h = Math.floor(m / 60);
+    return `${h} 小时 ${m % 60} 分`;
+  }
+
   function fmtUptime(secs) {
     const s = Number(secs || 0);
     const d = Math.floor(s / 86400);
@@ -1024,6 +1511,16 @@
     if (d > 0) return `${d}天 ${h}小时 ${m}分`;
     if (h > 0) return `${h}小时 ${m}分 ${rem}秒`;
     return `${m}分 ${rem}秒`;
+  }
+
+  function maskSecret(str, head = 4, tail = 3) {
+    if (!str) return '(未设置)';
+    if (str.length <= head + tail + 2) return '••••••••';
+    return str.slice(0, head) + '••••••' + str.slice(-tail);
+  }
+
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
   }
 
   async function apiFetch(url, opts = {}) {
@@ -1066,8 +1563,8 @@
       await apiFetch('/api/auth/login', { method: 'POST', body: { password: pwd } });
       document.getElementById('login-pwd').value = '';
       showAppScreen();
-      await loadConfigIntoForm();
-      await refreshCurrentTab();
+      await loadConfigIntoForm(true);
+      await refreshCurrentTab(false);
       showToast('登录成功，欢迎进入 SMTPP 管理控制台');
     } catch (err) {
       errBox.textContent = err.message;
@@ -1090,21 +1587,28 @@
     ['overview', 'state', 'routes', 'settings', 'backup'].forEach(id => {
       document.getElementById('tab-' + id).classList.toggle('hidden', id !== tab);
     });
-    refreshCurrentTab();
+    updateStickyDirtyBarVisibility();
+    refreshCurrentTab(false);
   }
 
-  async function refreshCurrentTab() {
+  async function refreshCurrentTab(manualClick = false) {
     try {
       await fetchAndRenderOverview();
       if (currentTab === 'state') {
         await Promise.all([loadStreamsTable(), loadBundlesTable(), loadEventsTable()]);
       } else if (currentTab === 'routes') {
+        if (!baselineConfig) await loadConfigIntoForm(true);
         renderRoutesCrudTable();
-      } else if (currentTab === 'settings' && !loadedConfig) {
-        await loadConfigIntoForm();
+      } else if (currentTab === 'settings') {
+        // Only reload form automatically when user has NO unsaved changes!
+        if (!configDirty || !baselineConfig) {
+          await loadConfigIntoForm(true);
+        } else if (manualClick) {
+          renderActiveConfigSummary();
+        }
       } else if (currentTab === 'backup') {
         renderDbMaintenanceStats();
-        await loadConfigHistoryTable();
+        await Promise.all([loadConfigHistoryTable(), refreshExportLivePreview()]);
       }
     } catch (err) {
       console.warn(err);
@@ -1122,7 +1626,9 @@
 
     nextSyncAtMs = eng.engine_running ? (sync.next_sync_at_ms || 0) : 0;
 
-    document.getElementById('hdr-node-badge').textContent = `节点: ${eng.node_id} → [${eng.peer_nodes.join(', ')}]`;
+    document.getElementById('hdr-node-badge').textContent = `节点: ${eng.node_id} ⇄ [${eng.peer_nodes.join(', ')}]`;
+    document.getElementById('nav-routes-count').textContent = `${eng.routes_enabled}/${eng.routes_total}`;
+
     const engBadge = document.getElementById('hdr-engine-badge');
     if (eng.engine_error) {
       engBadge.className = 'badge badge-err';
@@ -1150,7 +1656,6 @@
       errBanner.classList.add('hidden');
     }
 
-    // KPI Cards
     const activeStreams = live.active_entry_streams + live.active_exit_streams;
     document.getElementById('kpi-active').textContent = `${live.active_ws_sessions} / ${activeStreams}`;
     document.getElementById('kpi-active-sub').textContent =
@@ -1256,9 +1761,9 @@
       const portsText = (r.ports && r.ports.length) ? `[${r.ports.join(', ')}]` : 'ANY (不限目标端口)';
       return `<tr>
         <td class="mono" style="font-weight:700;color:#93c5fd;">${esc(r.codename)}</td>
-        <td><span class="badge ${isLocal ? 'badge-ok' : 'badge-info'}">${esc(r.owner_node)} (${isLocal ? '本机出口' : '对端出口'})</span></td>
+        <td><span class="badge ${isLocal ? 'badge-ok' : 'badge-info'}">${esc(r.owner_node)} (${isLocal ? '本机直连' : '跨网对端'})</span></td>
         <td class="mono">${esc(r.client_ip)} : <span style="color:#fbbf24;">${esc(portsText)}</span></td>
-        <td>${r.enabled ? '<span class="badge badge-ok">启用</span>' : '<span class="badge badge-dim">已禁用</span>'}</td>
+        <td>${r.enabled ? '<span class="badge badge-ok">启用</span>' : '<span class="badge badge-dim">已停用</span>'}</td>
         <td class="mono">${st.streams_opened} / ${st.streams_completed}</td>
         <td class="mono">${st.streams_failed} / <span style="color:${st.streams_rejected>0?'#f87171':'inherit'}">${st.streams_rejected}</span></td>
         <td class="mono">${fmtBytes(st.bytes_up)}</td>
@@ -1393,49 +1898,168 @@
     }).join('');
   }
 
-  // ==================== ROUTES CRUD ====================
+  // ==================== ROUTES CRUD & INLINE QUICK ACTIONS ====================
+  function getActiveRoutesList() {
+    return (latestOverview && latestOverview.routes) || (baselineConfig && baselineConfig.routes) || [];
+  }
+
   function renderRoutesCrudTable() {
-    const routes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
-    const localNode = (latestOverview && latestOverview.engine && latestOverview.engine.node_id) || '';
+    const routes = getActiveRoutesList();
+    const localNode = (latestOverview && latestOverview.engine && latestOverview.engine.node_id) || (baselineConfig && baselineConfig.node.node_id) || '';
+    const alias = (latestOverview && latestOverview.engine && latestOverview.engine.localhost_alias) || (baselineConfig && baselineConfig.node.localhost_alias) || '';
+    const keyword = (document.getElementById('route-search-input').value || '').trim().toLowerCase();
     const tbody = document.getElementById('routes-crud-tbody');
-    if (!routes.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">尚未配置任何目标路由，请点击右上角“+ 新增目标路由”</td></tr>`;
+
+    const filtered = routes.map((r, idx) => ({ r, idx })).filter(({ r }) => {
+      if (!keyword) return true;
+      return r.codename.toLowerCase().includes(keyword)
+        || r.owner_node.toLowerCase().includes(keyword)
+        || r.client_ip.toLowerCase().includes(keyword)
+        || (r.description || '').toLowerCase().includes(keyword);
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">${routes.length ? '未找到匹配搜索条件的目标路由' : '尚未配置任何目标路由，请点击右上角“+ 新增目标路由”'}</td></tr>`;
       return;
     }
-    tbody.innerHTML = routes.map((r, idx) => {
-      const portsText = (r.ports && r.ports.length) ? r.ports.join(', ') : '不限制目标端口';
+
+    tbody.innerHTML = filtered.map(({ r, idx }) => {
+      const portsHtml = (r.ports && r.ports.length)
+        ? r.ports.map(p => `<span class="badge badge-warn">${p}</span>`).join(' ')
+        : '<span class="badge badge-dim">ANY (不限目标端口)</span>';
+
       const srcParts = [];
       if (r.source_ips && r.source_ips.length) srcParts.push('IP: ' + r.source_ips.join(','));
       if (r.source_ports && r.source_ports.length) srcParts.push('源端口: ' + r.source_ports.join(','));
       if (r.allowed_sources && r.allowed_sources.length) srcParts.push('身份: ' + r.allowed_sources.join(','));
-      const srcText = srcParts.length ? srcParts.join(' | ') : '不限制来源';
+      const srcHtml = srcParts.length
+        ? `<span class="badge badge-info">${esc(srcParts.join(' | '))}</span>`
+        : '<span style="color:var(--text-muted);font-size:12px;">不限制来源</span>';
+
       const isLocal = r.owner_node === localNode;
-      return `<tr>
-        <td class="mono" style="font-weight:700;color:#93c5fd;">${esc(r.codename)}</td>
-        <td><span class="badge ${isLocal?'badge-ok':'badge-info'}">${esc(r.owner_node)}</span></td>
-        <td class="mono">${esc(r.client_ip)}</td>
-        <td class="mono" style="color:#fbbf24;">${esc(portsText)}</td>
-        <td class="mono" style="font-size:12px;color:var(--text-dim);">${esc(srcText)}</td>
-        <td>${esc(r.description || '-')}</td>
-        <td>${r.enabled ? '<span class="badge badge-ok">启用</span>' : '<span class="badge badge-dim">禁用</span>'}</td>
+      const hostHint = (r.client_ip.toLowerCase() === 'localhost' && alias)
+        ? `<div style="font-size:11.5px;color:var(--cyan);">↳ 实际拨号 ${esc(alias)}</div>`
+        : '';
+
+      return `<tr style="${r.enabled === false ? 'opacity:0.58;' : ''}">
         <td>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" onclick="openRouteModal(${idx})">编辑</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteRoute('${esc(r.codename)}')">删除</button>
+          <label class="switch" title="点击即时启用或停用该路由">
+            <input type="checkbox" ${r.enabled !== false ? 'checked' : ''} onchange="quickToggleRoute(${idx}, this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </td>
+        <td class="mono" style="font-weight:700;color:#93c5fd;">${esc(r.codename)}</td>
+        <td><span class="badge ${isLocal?'badge-ok':'badge-info'}">${esc(r.owner_node)} (${isLocal?'本机直连':'跨网对端'})</span></td>
+        <td class="mono">${esc(r.client_ip)}${hostHint}</td>
+        <td>${portsHtml}</td>
+        <td class="mono">${srcHtml}</td>
+        <td>${esc(r.description || '-')}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs" onclick="showRouteClientCommand(${idx})">调用示例</button>
+            <button class="btn btn-xs" onclick="openRouteModal(${idx})">编辑</button>
+            <button class="btn btn-xs btn-danger" onclick="deleteRoute('${esc(r.codename)}')">删除</button>
           </div>
         </td>
       </tr>`;
     }).join('');
   }
 
+  async function quickToggleRoute(idx, enabled) {
+    const routes = getActiveRoutesList();
+    if (!routes[idx]) return;
+    const updated = deepClone(routes[idx]);
+    updated.enabled = enabled;
+    try {
+      const res = await apiFetch('/api/routes', {
+        method: 'POST',
+        body: { route: updated, original_codename: updated.codename }
+      });
+      syncBaselineRoutesOnly(res.stored);
+      await fetchAndRenderOverview();
+      renderRoutesCrudTable();
+      showToast(`路由 ${updated.codename} 已${enabled ? '启用' : '停用'}并热生效`);
+    } catch (err) {
+      renderRoutesCrudTable();
+      showToast(err.message, false);
+    }
+  }
+
+  function showRouteClientCommand(idx) {
+    const routes = getActiveRoutesList();
+    const r = routes[idx];
+    if (!r) return;
+    const wsAddr = (baselineConfig && baselineConfig.ws.listen_addr) || '127.0.0.1:36001';
+    const wsPort = wsAddr.split(':').pop() || '36001';
+    const scheme = (baselineConfig && baselineConfig.ws.tls_cert_path) ? 'wss' : 'ws';
+    const token = (baselineConfig && baselineConfig.ws.auth_token) || 'YOUR_WS_TOKEN';
+    const samplePort = (r.ports && r.ports.length) ? r.ports[0] : 80;
+    const hostForCli = window.location.hostname || '127.0.0.1';
+
+    const code = `# 1. 通过 SMTPP 代理向 ${r.codename}:${samplePort} 发起 HTTP 请求
+python3 smtpp-client/smtpp_client.py \\
+  --url ${scheme}://${hostForCli}:${wsPort} --token ${token} \\
+  http --to ${r.codename} --port ${samplePort} --method GET --path /
+
+# 2. 在本地开启 TCP 端口转发隧道 (访问本机 127.0.0.1:1${samplePort} 即转发至 ${r.codename}:${samplePort})
+python3 smtpp-client/smtpp_client.py \\
+  --url ${scheme}://${hostForCli}:${wsPort} --token ${token} \\
+  forward -L 1${samplePort}:${r.codename}:${samplePort}`;
+
+    document.getElementById('cmd-modal-title').textContent = `目标路由 ${r.codename} 客户端调用命令`;
+    document.getElementById('cmd-modal-code').textContent = code;
+    document.getElementById('cmd-modal-backdrop').classList.remove('hidden');
+  }
+
+  function populateRouteOwnerSelect(selectedNode) {
+    const sel = document.getElementById('rm-owner-select');
+    const customInput = document.getElementById('rm-owner-custom');
+    const localNode = (baselineConfig && baselineConfig.node.node_id) || 'server_a';
+    const peers = (baselineConfig && baselineConfig.node.peer_nodes) || [];
+
+    const known = [];
+    known.push({ val: localNode, label: `${localNode} (本机节点 · 实时直连目标)` });
+    peers.forEach(p => {
+      if (p !== localNode) {
+        known.push({ val: p, label: `${p} (对端节点 · 经草稿箱慢代理)` });
+      }
+    });
+
+    sel.innerHTML = known.map(item =>
+      `<option value="${esc(item.val)}">${esc(item.label)}</option>`
+    ).join('') + `<option value="__custom__">自定义节点标识...</option>`;
+
+    const target = selectedNode || localNode;
+    if (known.some(k => k.val === target)) {
+      sel.value = target;
+      customInput.classList.add('hidden');
+      customInput.value = '';
+    } else {
+      sel.value = '__custom__';
+      customInput.classList.remove('hidden');
+      customInput.value = target;
+    }
+  }
+
+  function onRouteOwnerSelectChange() {
+    const sel = document.getElementById('rm-owner-select');
+    const customInput = document.getElementById('rm-owner-custom');
+    if (sel.value === '__custom__') {
+      customInput.classList.remove('hidden');
+      customInput.focus();
+    } else {
+      customInput.classList.add('hidden');
+    }
+  }
+
   function openRouteModal(idx) {
-    const routes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
-    const defaultOwner = (latestOverview && latestOverview.engine && latestOverview.engine.node_id) || 'server_a';
+    const routes = getActiveRoutesList();
+    const advDetails = document.getElementById('rm-source-adv');
     if (idx === null || !routes[idx]) {
       document.getElementById('route-modal-title').textContent = '新增目标路由';
       document.getElementById('rm-orig-codename').value = '';
       document.getElementById('rm-codename').value = '';
-      document.getElementById('rm-owner').value = defaultOwner;
+      populateRouteOwnerSelect(null);
       document.getElementById('rm-host').value = 'localhost';
       document.getElementById('rm-ports').value = '';
       document.getElementById('rm-desc').value = '';
@@ -1443,12 +2067,13 @@
       document.getElementById('rm-sports').value = '';
       document.getElementById('rm-asrc').value = '';
       document.getElementById('rm-enabled').checked = true;
+      advDetails.open = false;
     } else {
       const r = routes[idx];
       document.getElementById('route-modal-title').textContent = `编辑目标路由: ${r.codename}`;
       document.getElementById('rm-orig-codename').value = r.codename;
       document.getElementById('rm-codename').value = r.codename;
-      document.getElementById('rm-owner').value = r.owner_node;
+      populateRouteOwnerSelect(r.owner_node);
       document.getElementById('rm-host').value = r.client_ip;
       document.getElementById('rm-ports').value = (r.ports || []).join(', ');
       document.getElementById('rm-desc').value = r.description || '';
@@ -1456,6 +2081,7 @@
       document.getElementById('rm-sports').value = (r.source_ports || []).join(', ');
       document.getElementById('rm-asrc').value = (r.allowed_sources || []).join(', ');
       document.getElementById('rm-enabled').checked = r.enabled !== false;
+      advDetails.open = Boolean((r.source_ips && r.source_ips.length) || (r.source_ports && r.source_ports.length) || (r.allowed_sources && r.allowed_sources.length));
     }
     document.getElementById('route-modal-backdrop').classList.remove('hidden');
   }
@@ -1465,27 +2091,42 @@
   }
 
   function parseOptionalPortList(raw) {
-    const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+    const items = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
     if (!items.length) return null;
-    const nums = items.map(s => {
+    return items.map(s => {
       const n = Number(s);
       if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error(`无效端口号: ${s}`);
       return n;
     });
-    return nums;
   }
 
   function parseOptionalStrList(raw) {
-    const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+    const items = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
     return items.length ? items : null;
+  }
+
+  function syncBaselineRoutesOnly(stored) {
+    baselineRevision = stored.revision;
+    baselineUpdatedMs = stored.updated_at_ms;
+    if (baselineConfig) {
+      baselineConfig.routes = deepClone(stored.config.routes);
+    } else {
+      baselineConfig = deepClone(stored.config);
+    }
+    renderActiveConfigSummary();
   }
 
   async function saveRouteFromModal() {
     try {
       const orig = document.getElementById('rm-orig-codename').value.trim() || null;
+      const selVal = document.getElementById('rm-owner-select').value;
+      const ownerNode = selVal === '__custom__'
+        ? document.getElementById('rm-owner-custom').value.trim()
+        : selVal;
+
       const route = {
         codename: document.getElementById('rm-codename').value.trim(),
-        owner_node: document.getElementById('rm-owner').value.trim(),
+        owner_node: ownerNode,
         client_ip: document.getElementById('rm-host').value.trim(),
         ports: parseOptionalPortList(document.getElementById('rm-ports').value),
         source_ips: parseOptionalStrList(document.getElementById('rm-sips').value),
@@ -1498,7 +2139,7 @@
         method: 'POST',
         body: { route, original_codename: orig }
       });
-      loadedConfig = res.stored.config;
+      syncBaselineRoutesOnly(res.stored);
       closeRouteModal();
       await fetchAndRenderOverview();
       renderRoutesCrudTable();
@@ -1512,7 +2153,7 @@
     if (!confirm(`确定要删除目标路由 '${codename}' 吗？`)) return;
     try {
       const res = await apiFetch(`/api/routes/${encodeURIComponent(codename)}`, { method: 'DELETE' });
-      loadedConfig = res.stored.config;
+      syncBaselineRoutesOnly(res.stored);
       await fetchAndRenderOverview();
       renderRoutesCrudTable();
       showToast(`已删除目标路由 ${codename}`);
@@ -1521,26 +2162,135 @@
     }
   }
 
-  // ==================== FULL SETTINGS FORM ====================
-  function updateMailDriverFields() {
-    const isImap = document.getElementById('cfg-mail-driver').value === 'imap';
-    document.querySelectorAll('.field-imap').forEach(el => el.classList.toggle('hidden', !isImap));
-    document.querySelectorAll('.field-dir').forEach(el => el.classList.toggle('hidden', isImap));
+  // ==================== REDESIGNED SETTINGS & DIRTY STATE ENGINE ====================
+  function renderPeerTags() {
+    const listEl = document.getElementById('peer-tags-list');
+    listEl.innerHTML = peerTagsState.map((tag, idx) =>
+      `<span class="tag-pill">${esc(tag)}<button type="button" onclick="removePeerTag(${idx})" title="移除">×</button></span>`
+    ).join('');
   }
 
-  async function loadConfigIntoForm() {
+  function handlePeerTagKey(e) {
+    if (e.key === 'Enter' || e.key === ',' || e.key === ' ') {
+      e.preventDefault();
+      commitPendingPeerTag();
+    } else if (e.key === 'Backspace' && !e.target.value && peerTagsState.length > 0) {
+      peerTagsState.pop();
+      renderPeerTags();
+      evaluateConfigDirty();
+    }
+  }
+
+  function commitPendingPeerTag() {
+    const input = document.getElementById('peer-tag-input');
+    const parts = input.value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+    let changed = false;
+    parts.forEach(p => {
+      if (!peerTagsState.includes(p)) {
+        peerTagsState.push(p);
+        changed = true;
+      }
+    });
+    input.value = '';
+    if (changed) {
+      renderPeerTags();
+      evaluateConfigDirty();
+    }
+  }
+
+  function removePeerTag(idx) {
+    peerTagsState.splice(idx, 1);
+    renderPeerTags();
+    evaluateConfigDirty();
+  }
+
+  function selectMailDriver(drv) {
+    document.getElementById('cfg-mail-driver').value = drv;
+    document.querySelectorAll('#mail-driver-seg .seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.drv === drv);
+    });
+    const isImap = drv === 'imap';
+    document.querySelectorAll('.field-imap').forEach(el => el.classList.toggle('hidden', !isImap));
+    document.querySelectorAll('.field-dir').forEach(el => el.classList.toggle('hidden', isImap));
+    evaluateConfigDirty();
+  }
+
+  function setFieldVal(id, val) {
+    document.getElementById(id).value = val;
+    evaluateConfigDirty();
+  }
+
+  function applyAttachmentPreset(attMib, fragMib) {
+    document.getElementById('cfg-max-att').value = Math.round(attMib * 1024 * 1024);
+    document.getElementById('cfg-max-frag').value = Math.round(fragMib * 1024 * 1024);
+    evaluateConfigDirty();
+  }
+
+  function renderActiveConfigSummary() {
+    if (!baselineConfig) return;
+    const c = baselineConfig;
+    document.getElementById('cfg-rev-badge').textContent = `SQLite v${baselineRevision}`;
+    document.getElementById('cfg-updated-badge').textContent = `更新于 ${fmtTime(baselineUpdatedMs)}`;
+
+    const svcBadge = document.getElementById('snap-svc-badge');
+    svcBadge.className = 'badge ' + (c.enabled ? 'badge-ok' : 'badge-warn');
+    svcBadge.textContent = c.enabled ? '已启用' : '已暂停';
+
+    document.getElementById('snap-topology').textContent = `${c.node.node_id} ⇄ [${(c.node.peer_nodes || []).join(', ')}]`;
+    document.getElementById('snap-localhost').textContent =
+      `localhost 目标解析 → ${c.node.localhost_alias || '127.0.0.1 (本机)'}`;
+
+    const scheme = c.ws.tls_cert_path ? 'wss' : 'ws';
+    document.getElementById('snap-ws-addr').textContent = `${scheme}://${c.ws.listen_addr}`;
+    const hasSrcLimit = (c.ws.source_ips && c.ws.source_ips.length) || (c.ws.source_ports && c.ws.source_ports.length);
+    document.getElementById('snap-ws-meta').textContent =
+      `Token: ${maskSecret(c.ws.auth_token)} · ${hasSrcLimit ? '已启用来源白名单' : '默认不限来源'}`;
+
+    if (c.mail.driver === 'imap') {
+      document.getElementById('snap-mail-main').textContent =
+        `IMAPS · ${c.mail.imap_host || '(未填主机)'}:${c.mail.imap_port}`;
+      document.getElementById('snap-mail-meta').textContent =
+        `目录: ${c.mail.drafts_folder} · 轮询: ${c.mail.poll_interval_secs}s · 上限: ${fmtBytes(c.mail.max_attachment_bytes)}`;
+    } else {
+      document.getElementById('snap-mail-main').textContent = `本地目录 · ${c.mail.mock_dir_path}`;
+      document.getElementById('snap-mail-meta').textContent = `轮询: ${c.mail.poll_interval_secs}s`;
+    }
+  }
+
+  async function forceReloadSettingsFromServer() {
+    if (configDirty && !confirm('当前有未保存的配置修改，确定放弃修改并重新加载数据库中的配置吗？')) {
+      return;
+    }
+    await loadConfigIntoForm(true);
+    showToast('已从 SQLite 重新加载当前生效配置');
+  }
+
+  async function loadConfigIntoForm(resetTestBanner = false) {
     const res = await apiFetch('/api/config');
     const st = res.stored;
     const c = st.config;
-    loadedConfig = c;
 
-    document.getElementById('cfg-rev-badge').textContent = `SQLite 配置版本 v${st.revision}`;
+    baselineConfig = deepClone(c);
+    baselineRevision = st.revision;
+    baselineUpdatedMs = st.updated_at_ms;
+
     document.getElementById('boot-web-addr').textContent = res.bootstrap.web_listen_addr;
     document.getElementById('boot-db-path').textContent = res.bootstrap.sqlite_path;
 
+    populateFormFromConfigObject(c);
+    renderActiveConfigSummary();
+    if (resetTestBanner) {
+      document.getElementById('mail-test-result-box').classList.add('hidden');
+    }
+    evaluateConfigDirty();
+  }
+
+  function populateFormFromConfigObject(c) {
     document.getElementById('cfg-enabled').checked = !!c.enabled;
     document.getElementById('cfg-node-id').value = c.node.node_id || '';
-    document.getElementById('cfg-peer-nodes').value = (c.node.peer_nodes || []).join(', ');
+    peerTagsState = [...(c.node.peer_nodes || [])];
+    document.getElementById('peer-tag-input').value = '';
+    renderPeerTags();
     document.getElementById('cfg-localhost-alias').value = c.node.localhost_alias || '';
 
     document.getElementById('cfg-ws-addr').value = c.ws.listen_addr || '0.0.0.0:36001';
@@ -1552,7 +2302,6 @@
     document.getElementById('cfg-ws-cert').value = c.ws.tls_cert_path || '';
     document.getElementById('cfg-ws-key').value = c.ws.tls_key_path || '';
 
-    document.getElementById('cfg-mail-driver').value = c.mail.driver || 'imap';
     document.getElementById('cfg-imap-host').value = c.mail.imap_host || '';
     document.getElementById('cfg-imap-port').value = c.mail.imap_port || 993;
     document.getElementById('cfg-imap-user').value = c.mail.imap_user || '';
@@ -1572,7 +2321,14 @@
     document.getElementById('cfg-proxy-idle').value = c.mail.proxy_session_idle_secs || 300;
     document.getElementById('cfg-draft-ttl').value = c.mail.draft_ttl_secs || 86400;
 
-    updateMailDriverFields();
+    selectMailDriver(c.mail.driver || 'imap');
+  }
+
+  function discardConfigEdits() {
+    if (!baselineConfig) return;
+    populateFormFromConfigObject(baselineConfig);
+    evaluateConfigDirty();
+    showToast('已恢复为当前保存的生效配置');
   }
 
   function collectMailConfigFromForm() {
@@ -1587,50 +2343,183 @@
       mock_dir_path: document.getElementById('cfg-mock-dir').value.trim() || './.mock_drafts',
       poll_interval_secs: Number(document.getElementById('cfg-poll-secs').value || 60),
       poll_jitter_secs: Number(document.getElementById('cfg-jitter-secs').value || 0),
-      psk_hex: document.getElementById('cfg-psk-hex').value.trim(),
+      psk_hex: document.getElementById('cfg-psk-hex').value.trim().toLowerCase(),
       max_attachment_bytes: Number(document.getElementById('cfg-max-att').value || 47185920),
       max_fragment_bytes: Number(document.getElementById('cfg-max-frag').value || 46137344),
       ack_timeout_secs: Number(document.getElementById('cfg-ack-timeout').value || 180),
-      max_retries: Number(document.getElementById('cfg-max-retries').value || 3),
+      max_retries: Number(document.getElementById('cfg-max-retries').value ?? 3),
       draft_ttl_secs: Number(document.getElementById('cfg-draft-ttl').value || 86400),
-      reassembly_timeout_secs: 600,
-      dedup_window_size: (loadedConfig && loadedConfig.mail && loadedConfig.mail.dedup_window_size) || 4096,
+      reassembly_timeout_secs: (baselineConfig && baselineConfig.mail.reassembly_timeout_secs) || 600,
+      dedup_window_size: (baselineConfig && baselineConfig.mail.dedup_window_size) || 4096,
       proxy_connect_timeout_secs: Number(document.getElementById('cfg-proxy-conn-timeout').value || 15),
       proxy_initial_wait_ms: Number(document.getElementById('cfg-proxy-init-wait').value || 600),
       proxy_session_idle_secs: Number(document.getElementById('cfg-proxy-idle').value || 300)
     };
   }
 
+  function collectDraftConfigSafe() {
+    const pendingTag = document.getElementById('peer-tag-input').value.trim();
+    const peers = [...peerTagsState];
+    if (pendingTag && !peers.includes(pendingTag)) peers.push(pendingTag);
+
+    let wsSports = null;
+    try { wsSports = parseOptionalPortList(document.getElementById('cfg-ws-sports').value); } catch (_) { wsSports = ['__INVALID__']; }
+
+    return {
+      enabled: document.getElementById('cfg-enabled').checked,
+      node: {
+        node_id: document.getElementById('cfg-node-id').value.trim(),
+        peer_nodes: peers,
+        localhost_alias: document.getElementById('cfg-localhost-alias').value.trim() || null
+      },
+      ws: {
+        listen_addr: document.getElementById('cfg-ws-addr').value.trim(),
+        auth_token: document.getElementById('cfg-ws-token').value.trim(),
+        tls_cert_path: document.getElementById('cfg-ws-cert').value.trim() || null,
+        tls_key_path: document.getElementById('cfg-ws-key').value.trim() || null,
+        source_ips: parseOptionalStrList(document.getElementById('cfg-ws-sips').value),
+        source_ports: wsSports,
+        handshake_timeout_secs: Number(document.getElementById('cfg-ws-timeout').value || 10),
+        offline_queue_limit: (baselineConfig && baselineConfig.ws.offline_queue_limit) || 256,
+        max_ws_frame_bytes: Number(document.getElementById('cfg-ws-max-frame').value || 134217728)
+      },
+      mail: collectMailConfigFromForm(),
+      routes: getActiveRoutesList()
+    };
+  }
+
+  function updateLiveHelperUnitsAndTips(draft) {
+    // Units
+    document.getElementById('unit-ws-frame').textContent = fmtBytes(draft.ws.max_ws_frame_bytes);
+    document.getElementById('unit-poll-secs').textContent = '= ' + fmtDurationSecs(draft.mail.poll_interval_secs);
+    document.getElementById('unit-max-att').textContent = fmtBytes(draft.mail.max_attachment_bytes);
+    document.getElementById('unit-max-frag').textContent = fmtBytes(draft.mail.max_fragment_bytes);
+
+    // PSK hex length validation badge
+    const psk = draft.mail.psk_hex;
+    const isHex64 = /^[0-9a-fA-F]{64}$/.test(psk);
+    const pskBadge = document.getElementById('psk-len-badge');
+    pskBadge.textContent = isHex64 ? '64/64 hex ✓' : `${psk.length}/64 hex (需64位十六进制)`;
+    pskBadge.style.color = isHex64 ? '#34d399' : '#f87171';
+
+    // Smart mail.* -> imap.* hint
+    const hostTip = document.getElementById('imap-host-smart-tip');
+    if (draft.mail.driver === 'imap' && draft.mail.imap_host.toLowerCase().startsWith('mail.')) {
+      const suggested = 'imap.' + draft.mail.imap_host.slice(5);
+      hostTip.classList.remove('hidden');
+      hostTip.innerHTML = `<span style="color:#fbbf24;font-size:11.5px;">提示：企业邮 Webmail 常为 mail.*，IMAPS 通常为 ${esc(suggested)}</span>
+        <button type="button" class="chip" style="border-color:#f59e0b;color:#fde68a;" onclick="setFieldVal('cfg-imap-host', '${esc(suggested)}')">一键改为 ${esc(suggested)}</button>`;
+    } else {
+      hostTip.classList.add('hidden');
+    }
+
+    // Collapsible summary badges
+    const wsTls = draft.ws.tls_cert_path ? 'WSS (TLS)' : '明文 WS';
+    const wsSrc = ((draft.ws.source_ips && draft.ws.source_ips.length) || (draft.ws.source_ports && draft.ws.source_ports.length))
+      ? '已限来源白名单' : '默认不限来源';
+    document.getElementById('ws-adv-summary-badge').textContent =
+      `${wsTls} · ${wsSrc} · 单帧 ${fmtBytes(draft.ws.max_ws_frame_bytes)}`;
+
+    document.getElementById('mail-adv-summary-badge').textContent =
+      `附件上限 ${fmtBytes(draft.mail.max_attachment_bytes)} · 分片 ${fmtBytes(draft.mail.max_fragment_bytes)} · 重试 ${draft.mail.max_retries} 次`;
+  }
+
+  function evaluateConfigDirty() {
+    const draft = collectDraftConfigSafe();
+    updateLiveHelperUnitsAndTips(draft);
+    if (!baselineConfig) return;
+
+    const b = baselineConfig;
+    const checks = [
+      ['fld-enabled', '引擎开关', draft.enabled !== b.enabled],
+      ['fld-node-id', '本机节点ID', draft.node.node_id !== b.node.node_id],
+      ['fld-peer-nodes', '对端节点', JSON.stringify(draft.node.peer_nodes) !== JSON.stringify(b.node.peer_nodes)],
+      ['fld-localhost-alias', '宿主机别名', (draft.node.localhost_alias || null) !== (b.node.localhost_alias || null)],
+      ['fld-ws-addr', 'WS监听地址', draft.ws.listen_addr !== b.ws.listen_addr],
+      ['fld-ws-token', 'WS鉴权Token', draft.ws.auth_token !== b.ws.auth_token],
+      ['fld-ws-sips', 'WS源IP限制', JSON.stringify(draft.ws.source_ips || null) !== JSON.stringify(b.ws.source_ips || null)],
+      ['fld-ws-sports', 'WS源端口限制', JSON.stringify(draft.ws.source_ports || null) !== JSON.stringify(b.ws.source_ports || null)],
+      ['fld-ws-cert', 'WSS证书', (draft.ws.tls_cert_path || null) !== (b.ws.tls_cert_path || null)],
+      ['fld-ws-key', 'WSS私钥', (draft.ws.tls_key_path || null) !== (b.ws.tls_key_path || null)],
+      ['fld-ws-timeout', '握手超时', draft.ws.handshake_timeout_secs !== b.ws.handshake_timeout_secs],
+      ['fld-ws-max-frame', 'WS单帧上限', draft.ws.max_ws_frame_bytes !== b.ws.max_ws_frame_bytes],
+      ['fld-imap-host', '邮箱服务器', draft.mail.imap_host !== b.mail.imap_host || draft.mail.driver !== b.mail.driver],
+      ['fld-imap-port', '邮箱端口', draft.mail.imap_port !== b.mail.imap_port],
+      ['fld-imap-user', '邮箱账号', draft.mail.imap_user !== b.mail.imap_user],
+      ['fld-imap-pwd', '邮箱密码', draft.mail.imap_password !== b.mail.imap_password],
+      ['fld-drafts-folder', '草稿箱名称', draft.mail.drafts_folder !== b.mail.drafts_folder],
+      ['fld-accept-certs', '证书校验', draft.mail.accept_invalid_certs !== b.mail.accept_invalid_certs],
+      ['fld-mock-dir', '模拟目录', draft.mail.mock_dir_path !== b.mail.mock_dir_path],
+      ['fld-psk-hex', '预共享主密钥', draft.mail.psk_hex !== (b.mail.psk_hex || '').toLowerCase()],
+      ['fld-poll-secs', '轮询周期', draft.mail.poll_interval_secs !== b.mail.poll_interval_secs],
+      ['fld-jitter-secs', '随机抖动', draft.mail.poll_jitter_secs !== b.mail.poll_jitter_secs],
+      ['fld-max-att', '附件大小上限', draft.mail.max_attachment_bytes !== b.mail.max_attachment_bytes],
+      ['fld-max-frag', '自动分片阈值', draft.mail.max_fragment_bytes !== b.mail.max_fragment_bytes],
+      ['fld-ack-timeout', 'ACK超时', draft.mail.ack_timeout_secs !== b.mail.ack_timeout_secs],
+      ['fld-max-retries', '最大重传', draft.mail.max_retries !== b.mail.max_retries],
+      ['fld-proxy-conn-timeout', '目标连接超时', draft.mail.proxy_connect_timeout_secs !== b.mail.proxy_connect_timeout_secs],
+      ['fld-proxy-init-wait', '响应采集窗口', draft.mail.proxy_initial_wait_ms !== b.mail.proxy_initial_wait_ms],
+      ['fld-proxy-idle', '空闲超时', draft.mail.proxy_session_idle_secs !== b.mail.proxy_session_idle_secs],
+      ['fld-draft-ttl', '草稿TTL', draft.mail.draft_ttl_secs !== b.mail.draft_ttl_secs]
+    ];
+
+    const changedLabels = [];
+    checks.forEach(([fldId, label, isDiff]) => {
+      const el = document.getElementById(fldId);
+      if (el) {
+        el.classList.toggle('is-dirty', isDiff);
+        const tag = el.querySelector('.dirty-tag');
+        if (tag) tag.classList.toggle('hidden', !isDiff);
+      }
+      if (isDiff) changedLabels.push(label);
+    });
+
+    configDirty = changedLabels.length > 0;
+    document.getElementById('nav-dirty-dot').classList.toggle('hidden', !configDirty);
+    document.getElementById('btn-reset-form').disabled = !configDirty;
+
+    const hintEl = document.getElementById('form-clean-hint');
+    if (configDirty) {
+      hintEl.style.color = '#fbbf24';
+      hintEl.textContent = `待保存修改 (${changedLabels.length} 项)：${changedLabels.join('、')}`;
+      document.getElementById('sticky-dirty-title').textContent = `检测到 ${changedLabels.length} 项未保存的配置修改`;
+      document.getElementById('sticky-dirty-fields').textContent = `修改项：${changedLabels.join('、')}`;
+    } else {
+      hintEl.style.color = 'var(--text-muted)';
+      hintEl.textContent = '当前表单与 SQLite 数据库已完全同步，无未保存修改';
+    }
+    updateStickyDirtyBarVisibility();
+  }
+
+  function updateStickyDirtyBarVisibility() {
+    const show = configDirty && currentTab === 'settings';
+    document.getElementById('sticky-dirty-bar').classList.toggle('hidden', !show);
+  }
+
   async function saveFullConfig() {
     try {
-      const currentRoutes = (latestOverview && latestOverview.routes) || (loadedConfig && loadedConfig.routes) || [];
-      const payload = {
-        enabled: document.getElementById('cfg-enabled').checked,
-        node: {
-          node_id: document.getElementById('cfg-node-id').value.trim(),
-          peer_nodes: parseOptionalStrList(document.getElementById('cfg-peer-nodes').value) || [],
-          localhost_alias: document.getElementById('cfg-localhost-alias').value.trim() || null
-        },
-        ws: {
-          listen_addr: document.getElementById('cfg-ws-addr').value.trim(),
-          auth_token: document.getElementById('cfg-ws-token').value.trim(),
-          tls_cert_path: document.getElementById('cfg-ws-cert').value.trim() || null,
-          tls_key_path: document.getElementById('cfg-ws-key').value.trim() || null,
-          source_ips: parseOptionalStrList(document.getElementById('cfg-ws-sips').value),
-          source_ports: parseOptionalPortList(document.getElementById('cfg-ws-sports').value),
-          handshake_timeout_secs: Number(document.getElementById('cfg-ws-timeout').value || 10),
-          offline_queue_limit: 256,
-          max_ws_frame_bytes: Number(document.getElementById('cfg-ws-max-frame').value || 134217728)
-        },
-        mail: collectMailConfigFromForm(),
-        routes: currentRoutes
-      };
+      commitPendingPeerTag();
+      const wsSports = parseOptionalPortList(document.getElementById('cfg-ws-sports').value);
+      const draft = collectDraftConfigSafe();
+      draft.ws.source_ports = wsSports;
 
-      const res = await apiFetch('/api/config', { method: 'PUT', body: payload });
-      loadedConfig = res.stored.config;
-      document.getElementById('cfg-rev-badge').textContent = `SQLite 配置版本 v${res.stored.revision}`;
-      await fetchAndRenderOverview();
-      showToast(`配置已保存至 SQLite (版本 v${res.stored.revision}) 并完成热生效`);
+      const btn = document.getElementById('btn-save-cfg');
+      btn.disabled = true;
+      btn.textContent = '正在保存并热重载...';
+      try {
+        const res = await apiFetch('/api/config', { method: 'PUT', body: draft });
+        baselineConfig = deepClone(res.stored.config);
+        baselineRevision = res.stored.revision;
+        baselineUpdatedMs = res.stored.updated_at_ms;
+        populateFormFromConfigObject(baselineConfig);
+        renderActiveConfigSummary();
+        evaluateConfigDirty();
+        await fetchAndRenderOverview();
+        showToast(`配置已保存至 SQLite (版本 v${res.stored.revision}) 并立即热生效`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '保存配置至 SQLite 并热生效';
+      }
     } catch (err) {
       showToast(err.message, false);
     }
@@ -1638,16 +2527,29 @@
 
   async function testMailConnection() {
     const btn = document.getElementById('btn-test-mail');
+    const resBox = document.getElementById('mail-test-result-box');
     btn.disabled = true;
-    btn.textContent = '正在连接测试...';
+    btn.textContent = '正在连接验证...';
+    resBox.className = 'banner banner-warn';
+    resBox.classList.remove('hidden');
+    resBox.innerHTML = `<span>正在连接邮箱服务器并校验草稿箱读写权限，请稍候...</span>`;
+
     try {
+      const mailPayload = collectMailConfigFromForm();
       const res = await apiFetch('/api/actions/test-mail', {
         method: 'POST',
-        body: collectMailConfigFromForm()
+        body: mailPayload
       });
-      showToast(res.message, true);
+      resBox.className = 'banner banner-ok';
+      const saveTip = configDirty
+        ? `<button type="button" class="btn btn-sm btn-primary" onclick="saveFullConfig()">立即保存并应用此配置</button>`
+        : `<span class="badge badge-ok">当前已生效</span>`;
+      resBox.innerHTML = `<div><strong>✓ ${esc(res.message)}</strong><div style="font-size:12px;opacity:0.85;">检测时间: ${fmtTime(Date.now())}</div></div>${saveTip}`;
+      showToast('邮箱连通性与草稿箱验证成功', true);
     } catch (err) {
-      showToast('邮箱连通性测试失败: ' + err.message, false);
+      resBox.className = 'banner banner-err';
+      resBox.innerHTML = `<div><strong>✗ 邮箱连通性验证失败：</strong><br/><span class="mono" style="font-size:12.5px;">${esc(err.message)}</span></div>`;
+      showToast('邮箱测试失败: ' + err.message, false);
     } finally {
       btn.disabled = false;
       btn.textContent = '测试邮箱连通性';
@@ -1658,7 +2560,7 @@
     try {
       const res = await apiFetch('/api/actions/sync-now', { method: 'POST' });
       showToast(res.message);
-      setTimeout(fetchAndRenderOverview, 900);
+      setTimeout(fetchAndRenderOverview, 1200);
     } catch (err) {
       showToast(err.message, false);
     }
@@ -1671,8 +2573,14 @@
         method: 'POST',
         body: { enabled: wantEnable }
       });
-      loadedConfig = res.stored.config;
-      document.getElementById('cfg-enabled').checked = !!loadedConfig.enabled;
+      baselineConfig = deepClone(res.stored.config);
+      baselineRevision = res.stored.revision;
+      baselineUpdatedMs = res.stored.updated_at_ms;
+      if (!configDirty) {
+        document.getElementById('cfg-enabled').checked = !!baselineConfig.enabled;
+      }
+      renderActiveConfigSummary();
+      evaluateConfigDirty();
       await fetchAndRenderOverview();
       showToast(wantEnable ? '代理与草稿箱同步引擎已启动' : '代理与草稿箱同步引擎已暂停');
     } catch (err) {
@@ -1685,27 +2593,85 @@
     el.type = el.type === 'password' ? 'text' : 'password';
   }
 
-  async function generateHexInto(id, numBytes) {
+  async function generateSecretSafe(id, numBytes, label) {
+    const el = document.getElementById(id);
+    if (el.value && el.value.trim().length > 0) {
+      if (!confirm(`确定要重新随机生成「${label}」吗？\n生成后请记得保存配置，并确保客户端或对端服务端同步更新一致！`)) {
+        return;
+      }
+    }
     try {
       const res = await apiFetch('/api/actions/generate-secret', { method: 'POST', body: { bytes: numBytes } });
-      const el = document.getElementById(id);
       el.value = res.hex;
       el.type = 'text';
+      evaluateConfigDirty();
     } catch (err) {
       showToast(err.message, false);
     }
   }
 
-  function copyFieldValue(id) {
-    const val = document.getElementById(id).value;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(val).then(() => showToast('已复制到剪贴板'));
+  function copyTextWithToast(text, msg = '已复制到剪贴板') {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast(msg));
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(msg);
     }
   }
 
-  // ==================== IMPORT / EXPORT & SQLITE ====================
-  function downloadConfigExport(fmt, peer) {
-    window.location.href = `/api/config/export?format=${encodeURIComponent(fmt)}&peer=${peer ? 'true' : 'false'}`;
+  function copyFieldValue(id) {
+    copyTextWithToast(document.getElementById(id).value, '密钥内容已复制到剪贴板');
+  }
+
+  function copySecretDirect(kind) {
+    if (!baselineConfig) return;
+    if (kind === 'ws') {
+      copyTextWithToast(baselineConfig.ws.auth_token, '当前生效 WebSocket Token 已复制');
+    } else if (kind === 'psk') {
+      copyTextWithToast(baselineConfig.mail.psk_hex, '当前生效 256-bit psk_hex 主密钥已复制');
+    }
+  }
+
+  // ==================== IMPORT / EXPORT LIVE PREVIEW & SQLITE ====================
+  async function switchExportPreview(peerOpt, fmtOpt) {
+    if (peerOpt !== null) expPreviewPeer = peerOpt;
+    if (fmtOpt !== null) expPreviewFmt = fmtOpt;
+
+    document.querySelectorAll('#exp-target-seg .seg-btn').forEach(b => {
+      b.classList.toggle('active', (b.dataset.peer === 'true') === expPreviewPeer);
+    });
+    document.querySelectorAll('#exp-fmt-seg .seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.fmt === expPreviewFmt);
+    });
+    await refreshExportLivePreview();
+  }
+
+  async function refreshExportLivePreview() {
+    const pre = document.getElementById('export-live-preview');
+    try {
+      const url = `/api/config/export?format=${encodeURIComponent(expPreviewFmt)}&peer=${expPreviewPeer ? 'true' : 'false'}`;
+      const resp = await fetch(url, { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      pre.textContent = await resp.text();
+    } catch (err) {
+      pre.textContent = '加载配置预览失败: ' + err.message;
+    }
+  }
+
+  function copyExportPreviewText() {
+    const text = document.getElementById('export-live-preview').textContent;
+    const label = expPreviewPeer ? '对端镜像配置全文已复制，可直接粘贴到对端管理台导入' : '本节点配置全文已复制';
+    copyTextWithToast(text, label);
+  }
+
+  function downloadCurrentPreviewConfig() {
+    window.location.href = `/api/config/export?format=${encodeURIComponent(expPreviewFmt)}&peer=${expPreviewPeer ? 'true' : 'false'}`;
   }
 
   function handleImportFileChosen(input) {
@@ -1714,7 +2680,7 @@
     const reader = new FileReader();
     reader.onload = () => {
       document.getElementById('import-textarea').value = reader.result || '';
-      showToast(`已载入文件 ${file.name} (${fmtBytes(file.size)})，可先校验预览或直接确认导入`);
+      submitConfigImport(true);
     };
     reader.readAsText(file, 'utf-8');
     input.value = '';
@@ -1731,20 +2697,27 @@
       });
       if (dryRun) {
         const p = res.preview;
+        const routeList = p.routes.map(r => `${r.codename} (${r.owner_node} → ${r.client_ip}:${r.ports ? '['+r.ports.join(',')+']' : 'ANY'})`).join(' · ');
         box.classList.remove('hidden');
-        box.innerHTML = `<span style="color:#34d399;font-weight:700;">✓ 配置校验通过 (识别格式: ${esc(res.detected_format.toUpperCase())})</span><br/>` +
-          `节点: ${esc(p.node.node_id)} → 对端: [${esc(p.node.peer_nodes.join(', '))}] | WS监听: ${esc(p.ws.listen_addr)} | 邮件驱动: ${esc(p.mail.driver)} | 路由条数: ${p.routes.length} 条 | 导入后启用: ${p.enabled}`;
-        showToast('配置语法与字段校验通过');
+        box.innerHTML = `<div style="color:#34d399;font-weight:700;margin-bottom:6px;">✓ 配置格式与字段校验通过 (识别格式: ${esc(res.detected_format.toUpperCase())})</div>
+          <div class="mono" style="font-size:12.5px;color:#cbd5e1;line-height:1.7;">
+            • 节点拓扑: <strong>${esc(p.node.node_id)}</strong> ⇄ [${esc(p.node.peer_nodes.join(', '))}] ${p.node.localhost_alias ? '(localhost → '+esc(p.node.localhost_alias)+')' : ''}<br/>
+            • WebSocket: ${esc(p.ws.listen_addr)} · Token: ${esc(maskSecret(p.ws.auth_token))}<br/>
+            • 邮箱总线: ${esc(p.mail.driver)} (${p.mail.driver==='imap' ? esc(p.mail.imap_host+':'+p.mail.imap_port+' / '+p.mail.drafts_folder) : esc(p.mail.mock_dir_path)}) · 轮询 ${p.mail.poll_interval_secs}s<br/>
+            • 目标路由 (${p.routes.length} 条): ${esc(routeList || '无')}
+          </div>`;
+        showToast('配置校验通过，确认无误后点击“确认导入并热生效”');
       } else {
         box.classList.add('hidden');
-        await loadConfigIntoForm();
+        configDirty = false;
+        await loadConfigIntoForm(true);
         await fetchAndRenderOverview();
-        await loadConfigHistoryTable();
-        showToast(`配置导入成功 (格式: ${res.detected_format.toUpperCase()}, 版本 v${res.stored.revision})`);
+        await Promise.all([loadConfigHistoryTable(), refreshExportLivePreview()]);
+        showToast(`配置导入成功 (格式: ${res.detected_format.toUpperCase()}, 版本 v${res.stored.revision}) 并已热生效`);
       }
     } catch (err) {
       box.classList.remove('hidden');
-      box.innerHTML = `<span style="color:#f87171;">✗ 校验/导入失败：${esc(err.message)}</span>`;
+      box.innerHTML = `<span style="color:#f87171;font-weight:600;">✗ 校验/导入失败：${esc(err.message)}</span>`;
       showToast(err.message, false);
     }
   }
@@ -1804,6 +2777,13 @@
     }
   }
 
+  window.addEventListener('beforeunload', (e) => {
+    if (configDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
   // Live 1s countdown ticker & 3s data refresh
   setInterval(() => {
     const el = document.getElementById('hdr-sync-countdown');
@@ -1821,7 +2801,7 @@
     if (!document.getElementById('login-view').classList.contains('hidden')) return;
     if (!document.getElementById('route-modal-backdrop').classList.contains('hidden')) return;
     if (currentTab === 'overview' || currentTab === 'state') {
-      refreshCurrentTab();
+      refreshCurrentTab(false);
     }
   }, 3000);
 
@@ -1831,8 +2811,8 @@
       const st = await fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json());
       if (st && st.authenticated) {
         showAppScreen();
-        await loadConfigIntoForm();
-        await refreshCurrentTab();
+        await loadConfigIntoForm(true);
+        await refreshCurrentTab(false);
       } else {
         showLoginScreen();
       }

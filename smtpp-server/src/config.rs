@@ -143,7 +143,7 @@ pub struct RuntimeConfig {
     pub routes: Vec<RouteEntry>,
 }
 
-/// Backward-friendly type alias used across protocol/router modules
+#[allow(dead_code)]
 pub type ServerConfig = RuntimeConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

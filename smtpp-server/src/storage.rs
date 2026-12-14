@@ -72,11 +72,9 @@ pub async fn test_mail_storage_connectivity(cfg: MailConfig) -> Result<String> {
                 ));
             }
             tokio::task::spawn_blocking(move || -> Result<String> {
-                let (mut session, has_uidplus, uid_validity, resolved_folder) =
+                let (mut session, has_uidplus, uid_validity, exists_count, resolved_folder) =
                     ImapDraftStorage::connect_and_select(&cfg, None)?;
-                let uids = session
-                    .uid_search("ALL")
-                    .context("IMAP UID SEARCH ALL 失败")?;
+                let uids = list_all_folder_uids(&mut session, exists_count)?;
                 let count = uids.len();
                 let _ = session.logout();
                 let decoded_name = decode_imap_utf7(&resolved_folder);
@@ -145,46 +143,30 @@ impl ImapDraftStorage {
     fn connect_and_select(
         cfg: &MailConfig,
         folder_cache: Option<&Arc<StdMutex<Option<String>>>>,
-    ) -> Result<(imap::Session<RustlsImapStream>, bool, u32, String)> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let client_cfg = if cfg.accept_invalid_certs {
-            rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
-                .with_safe_default_protocol_versions()
-                .context("failed to configure TLS protocol versions")?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(InsecureCertVerifier(provider)))
-                .with_no_client_auth()
-        } else {
-            let mut root_store = rustls::RootCertStore::empty();
-            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .context("failed to configure TLS protocol versions")?
-                .with_root_certificates(root_store)
-                .with_no_client_auth()
+    ) -> Result<(imap::Session<RustlsImapStream>, bool, u32, u32, String)> {
+        let mut client = match Self::dial_imaps_greeting(&cfg.imap_host, cfg.imap_port, cfg.accept_invalid_certs) {
+            Ok(c) => c,
+            Err(primary_err) => {
+                // Enterprise mail systems frequently expose Webmail on `mail.<domain>` (443 only)
+                // and IMAPS on `imap.<domain>:993`. Auto-probe `imap.<domain>` if `mail.<domain>` fails!
+                if let Some(rest) = cfg.imap_host.trim().strip_prefix("mail.") {
+                    let alt_host = format!("imap.{}", rest);
+                    match Self::dial_imaps_greeting(&alt_host, cfg.imap_port, cfg.accept_invalid_certs) {
+                        Ok(c) => {
+                            info!(
+                                configured_host = %cfg.imap_host,
+                                fallback_host = %alt_host,
+                                "Configured mail.<domain> closed IMAPS greeting; automatically connected via imap.<domain>"
+                            );
+                            c
+                        }
+                        Err(_) => return Err(primary_err),
+                    }
+                } else {
+                    return Err(primary_err);
+                }
+            }
         };
-
-        let server_name = ServerName::try_from(cfg.imap_host.clone())
-            .map_err(|_| anyhow!("invalid IMAP hostname '{}'", cfg.imap_host))?;
-        let tls_conn = rustls::ClientConnection::new(Arc::new(client_cfg), server_name)
-            .context("failed to initialize rustls IMAPS client connection")?;
-
-        let socket_addr = (cfg.imap_host.as_str(), cfg.imap_port)
-            .to_socket_addrs()
-            .with_context(|| format!("DNS lookup failed for {}:{}", cfg.imap_host, cfg.imap_port))?
-            .next()
-            .ok_or_else(|| anyhow!("no IP address resolved for '{}'", cfg.imap_host))?;
-
-        let tcp = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(20))
-            .with_context(|| format!("TCP connect to {}:{} failed", cfg.imap_host, cfg.imap_port))?;
-        let _ = tcp.set_read_timeout(Some(Duration::from_secs(60)));
-        let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
-
-        let tls_stream = rustls::StreamOwned::new(tls_conn, tcp);
-        let mut client = imap::Client::new(tls_stream);
-        client
-            .read_greeting()
-            .context("failed to read IMAPS server greeting")?;
 
         let mut session = client
             .login(&cfg.imap_user, &cfg.imap_password)
@@ -217,8 +199,65 @@ impl ImapDraftStorage {
         }
 
         let uid_validity = mailbox.uid_validity.unwrap_or(1);
+        let exists_count = mailbox.exists;
 
-        Ok((session, has_uidplus, uid_validity, resolved_folder))
+        Ok((session, has_uidplus, uid_validity, exists_count, resolved_folder))
+    }
+
+    fn dial_imaps_greeting(
+        host: &str,
+        port: u16,
+        accept_invalid_certs: bool,
+    ) -> Result<imap::Client<RustlsImapStream>> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let client_cfg = if accept_invalid_certs {
+            rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+                .with_safe_default_protocol_versions()
+                .context("failed to configure TLS protocol versions")?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(InsecureCertVerifier(provider)))
+                .with_no_client_auth()
+        } else {
+            let mut root_store = rustls::RootCertStore::empty();
+            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .context("failed to configure TLS protocol versions")?
+                .with_root_certificates(root_store)
+                .with_no_client_auth()
+        };
+
+        let server_name = ServerName::try_from(host.to_string())
+            .map_err(|_| anyhow!("invalid IMAP hostname '{}'", host))?;
+        let tls_conn = rustls::ClientConnection::new(Arc::new(client_cfg), server_name)
+            .context("failed to initialize rustls IMAPS client connection")?;
+
+        let addrs: Vec<_> = (host, port)
+            .to_socket_addrs()
+            .with_context(|| format!("DNS lookup failed for {}:{}", host, port))?
+            .collect();
+        if addrs.is_empty() {
+            return Err(anyhow!("no IP address resolved for '{}'", host));
+        }
+
+        // Prefer IPv4 addresses first so dual-stack hosts inside Docker bridges don't hit unreachable IPv6 routes
+        let socket_addr = addrs
+            .iter()
+            .copied()
+            .find(|a| a.is_ipv4())
+            .unwrap_or(addrs[0]);
+
+        let tcp = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(20))
+            .with_context(|| format!("TCP connect to {}:{} ({}) failed", host, port, socket_addr))?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(60)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(60)));
+
+        let tls_stream = rustls::StreamOwned::new(tls_conn, tcp);
+        let mut client = imap::Client::new(tls_stream);
+        client
+            .read_greeting()
+            .with_context(|| format!("failed to read IMAPS server greeting from {}:{}", host, port))?;
+        Ok(client)
     }
 }
 
@@ -230,7 +269,7 @@ impl DraftStorage for ImapDraftStorage {
         let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let (mut session, _, _, resolved_folder) =
+            let (mut session, _, _, _, resolved_folder) =
                 Self::connect_and_select(&cfg, Some(&cache))?;
             let res = session
                 .append(&resolved_folder, raw_eml.as_bytes())
@@ -253,7 +292,7 @@ impl DraftStorage for ImapDraftStorage {
         let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<MailboxHeaderScan> {
-            let (mut session, _, uid_validity, _) =
+            let (mut session, _, uid_validity, exists_count, _) =
                 Self::connect_and_select(&cfg, Some(&cache))?;
             let effective_last_uid = if prev_uid_validity != 0 && prev_uid_validity != uid_validity {
                 warn!(
@@ -268,9 +307,7 @@ impl DraftStorage for ImapDraftStorage {
                 last_seen_uid
             };
 
-            let all_uids = session
-                .uid_search("ALL")
-                .context("IMAP UID SEARCH ALL failed")?;
+            let all_uids = list_all_folder_uids(&mut session, exists_count)?;
 
             let mut target_uids: Vec<u32> = all_uids
                 .into_iter()
@@ -319,7 +356,7 @@ impl DraftStorage for ImapDraftStorage {
         let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>> {
-            let (mut session, _, _, _) = Self::connect_and_select(&cfg, Some(&cache))?;
+            let (mut session, _, _, _, _) = Self::connect_and_select(&cfg, Some(&cache))?;
             let fetches = session
                 .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
                 .with_context(|| format!("IMAP UID FETCH BODY for UID {} failed", uid))?;
@@ -342,7 +379,7 @@ impl DraftStorage for ImapDraftStorage {
         let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let (mut session, has_uidplus, _, _) =
+            let (mut session, has_uidplus, _, _, _) =
                 Self::connect_and_select(&cfg, Some(&cache))?;
             session
                 .uid_store(uid.to_string(), "+FLAGS.SILENT (\\Deleted)")
@@ -809,5 +846,34 @@ pub fn decode_imap_utf7(raw: &str) -> String {
     }
     out
 }
+
+/// Lists all message UIDs in the currently selected folder using `FETCH 1:* (UID)` when `exists_count > 0`.
+/// Avoids `UID SEARCH ALL` because domestic enterprise servers (such as Richmail / 139) emit a trailing
+/// space before `\r\n` on `* SEARCH ... \r\n` that trips `imap-proto`'s strict parser.
+fn list_all_folder_uids(
+    session: &mut imap::Session<RustlsImapStream>,
+    exists_count: u32,
+) -> Result<Vec<u32>> {
+    if exists_count == 0 {
+        return Ok(Vec::new());
+    }
+    match session.fetch("1:*", "(UID)") {
+        Ok(fetches) => {
+            let mut uids: Vec<u32> = fetches.iter().filter_map(|f| f.uid).collect();
+            uids.sort_unstable();
+            uids.dedup();
+            Ok(uids)
+        }
+        Err(fetch_err) => match session.uid_search("ALL") {
+            Ok(set) => {
+                let mut uids: Vec<u32> = set.into_iter().collect();
+                uids.sort_unstable();
+                Ok(uids)
+            }
+            Err(_) => Err(anyhow!("IMAP FETCH 1:* (UID) failed: {}", fetch_err)),
+        },
+    }
+}
+
 
 
