@@ -1,13 +1,17 @@
 use crate::config::MailConfig;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
+use base64::{
+    engine::general_purpose::{STANDARD as BASE64_STD, STANDARD_NO_PAD as BASE64_NO_PAD},
+    Engine as _,
+};
 use rustls::pki_types::ServerName;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::Mutex;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 type RustlsImapStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
@@ -68,16 +72,22 @@ pub async fn test_mail_storage_connectivity(cfg: MailConfig) -> Result<String> {
                 ));
             }
             tokio::task::spawn_blocking(move || -> Result<String> {
-                let (mut session, has_uidplus, uid_validity) =
-                    ImapDraftStorage::connect_and_select(&cfg)?;
+                let (mut session, has_uidplus, uid_validity, resolved_folder) =
+                    ImapDraftStorage::connect_and_select(&cfg, None)?;
                 let uids = session
                     .uid_search("ALL")
                     .context("IMAP UID SEARCH ALL 失败")?;
                 let count = uids.len();
                 let _ = session.logout();
+                let decoded_name = decode_imap_utf7(&resolved_folder);
+                let folder_label = if decoded_name != resolved_folder {
+                    format!("{} [IMAP编码: {}]", decoded_name, resolved_folder)
+                } else {
+                    resolved_folder
+                };
                 Ok(format!(
                     "IMAPS 连接与草稿箱 '{}' 验证成功 (UIDVALIDITY={}, 当前草稿数={}, UIDPLUS={})",
-                    cfg.drafts_folder, uid_validity, count, has_uidplus
+                    folder_label, uid_validity, count, has_uidplus
                 ))
             })
             .await
@@ -119,6 +129,8 @@ pub struct ImapDraftStorage {
     cfg: MailConfig,
     /// Serializes IMAP sessions so this node never opens >1 concurrent IMAP connection
     conn_lock: Arc<Mutex<()>>,
+    /// Caches auto-discovered wire folder name (e.g. `&g0l6P3ux-` for Chinese `草稿箱`)
+    cached_wire_folder: Arc<StdMutex<Option<String>>>,
 }
 
 impl ImapDraftStorage {
@@ -126,12 +138,14 @@ impl ImapDraftStorage {
         Self {
             cfg,
             conn_lock: Arc::new(Mutex::new(())),
+            cached_wire_folder: Arc::new(StdMutex::new(None)),
         }
     }
 
     fn connect_and_select(
         cfg: &MailConfig,
-    ) -> Result<(imap::Session<RustlsImapStream>, bool, u32)> {
+        folder_cache: Option<&Arc<StdMutex<Option<String>>>>,
+    ) -> Result<(imap::Session<RustlsImapStream>, bool, u32, String)> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let client_cfg = if cfg.accept_invalid_certs {
             rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -176,17 +190,35 @@ impl ImapDraftStorage {
             .login(&cfg.imap_user, &cfg.imap_password)
             .map_err(|(err, _)| anyhow!("IMAP login failed for '{}': {}", cfg.imap_user, err))?;
 
-        let caps = session
-            .capabilities()
-            .context("failed to query IMAP capabilities")?;
-        let has_uidplus = caps.has_str("UIDPLUS");
+        let (has_uidplus, has_id_cap) = {
+            let caps = session
+                .capabilities()
+                .context("failed to query IMAP capabilities")?;
+            (caps.has_str("UIDPLUS"), caps.has_str("ID"))
+        };
 
-        let mailbox = session
-            .select(&cfg.drafts_folder)
-            .with_context(|| format!("failed to SELECT folder '{}'", cfg.drafts_folder))?;
+        // Send RFC 2971 client ID when supported (required by several domestic enterprise mail servers)
+        if has_id_cap {
+            let _ = session.run_command_and_read_response(
+                "ID (\"name\" \"SMTPP\" \"version\" \"3.0.0\" \"vendor\" \"SMTPP\")",
+            );
+        }
+
+        let cached_opt = folder_cache
+            .and_then(|c| c.lock().ok().and_then(|g| g.clone()));
+
+        let (mailbox, resolved_folder) =
+            resolve_and_select_drafts_folder(&mut session, &cfg.drafts_folder, cached_opt.as_deref())?;
+
+        if let Some(cache) = folder_cache {
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some(resolved_folder.clone());
+            }
+        }
+
         let uid_validity = mailbox.uid_validity.unwrap_or(1);
 
-        Ok((session, has_uidplus, uid_validity))
+        Ok((session, has_uidplus, uid_validity, resolved_folder))
     }
 }
 
@@ -195,12 +227,14 @@ impl DraftStorage for ImapDraftStorage {
     async fn append_draft(&self, raw_eml: String) -> Result<()> {
         let _guard = self.conn_lock.lock().await;
         let cfg = self.cfg.clone();
+        let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let (mut session, _, _) = Self::connect_and_select(&cfg)?;
+            let (mut session, _, _, resolved_folder) =
+                Self::connect_and_select(&cfg, Some(&cache))?;
             let res = session
-                .append(&cfg.drafts_folder, raw_eml.as_bytes())
-                .with_context(|| format!("IMAP APPEND to '{}' failed", cfg.drafts_folder));
+                .append(&resolved_folder, raw_eml.as_bytes())
+                .with_context(|| format!("IMAP APPEND to '{}' failed", resolved_folder));
             let _ = session.logout();
             res
         })
@@ -216,9 +250,11 @@ impl DraftStorage for ImapDraftStorage {
     ) -> Result<MailboxHeaderScan> {
         let _guard = self.conn_lock.lock().await;
         let cfg = self.cfg.clone();
+        let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<MailboxHeaderScan> {
-            let (mut session, _, uid_validity) = Self::connect_and_select(&cfg)?;
+            let (mut session, _, uid_validity, _) =
+                Self::connect_and_select(&cfg, Some(&cache))?;
             let effective_last_uid = if prev_uid_validity != 0 && prev_uid_validity != uid_validity {
                 warn!(
                     prev = prev_uid_validity,
@@ -280,9 +316,10 @@ impl DraftStorage for ImapDraftStorage {
     async fn fetch_draft_body(&self, uid: u32) -> Result<Option<Vec<u8>>> {
         let _guard = self.conn_lock.lock().await;
         let cfg = self.cfg.clone();
+        let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>> {
-            let (mut session, _, _) = Self::connect_and_select(&cfg)?;
+            let (mut session, _, _, _) = Self::connect_and_select(&cfg, Some(&cache))?;
             let fetches = session
                 .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
                 .with_context(|| format!("IMAP UID FETCH BODY for UID {} failed", uid))?;
@@ -302,9 +339,11 @@ impl DraftStorage for ImapDraftStorage {
     async fn delete_draft(&self, uid: u32) -> Result<()> {
         let _guard = self.conn_lock.lock().await;
         let cfg = self.cfg.clone();
+        let cache = Arc::clone(&self.cached_wire_folder);
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let (mut session, has_uidplus, _) = Self::connect_and_select(&cfg)?;
+            let (mut session, has_uidplus, _, _) =
+                Self::connect_and_select(&cfg, Some(&cache))?;
             session
                 .uid_store(uid.to_string(), "+FLAGS.SILENT (\\Deleted)")
                 .with_context(|| format!("IMAP UID STORE \\Deleted failed for UID {}", uid))?;
@@ -547,4 +586,228 @@ impl rustls::client::danger::ServerCertVerifier for InsecureCertVerifier {
         self.0.signature_verification_algorithms.supported_schemes()
     }
 }
+
+/// Resolves and `SELECT`s the target Drafts folder, supporting:
+/// 1. Direct Chinese folder names (automatically encoded to RFC 3501 Modified UTF-7, e.g. `草稿箱` -> `&g0l6P3ux-`)
+/// 2. Automatic discovery via `LIST "" "*"` (`\Drafts` attribute or localized `草稿箱` / `草稿` / `Draft` / `Drafts`)
+///    when `"Drafts"` does not exist on domestic enterprise mail servers (e.g. Richmail / Coremail / 139 / 163).
+fn resolve_and_select_drafts_folder(
+    session: &mut imap::Session<RustlsImapStream>,
+    configured_folder: &str,
+    cached_wire: Option<&str>,
+) -> Result<(imap::types::Mailbox, String)> {
+    if let Some(cached) = cached_wire {
+        if let Ok(mb) = session.select(cached) {
+            return Ok((mb, cached.to_string()));
+        }
+    }
+
+    let trimmed = configured_folder.trim();
+    let primary_wire = encode_imap_utf7_if_needed(trimmed);
+
+    let first_err = if !primary_wire.is_empty() && !primary_wire.eq_ignore_ascii_case("auto") {
+        match session.select(&primary_wire) {
+            Ok(mb) => return Ok((mb, primary_wire)),
+            Err(e) => Some(e),
+        }
+    } else {
+        None
+    };
+
+    // Query actual folder list from the IMAP server to auto-discover Drafts or provide diagnostics
+    let mut discovered: Vec<(String, String, bool)> = Vec::new();
+    if let Ok(names) = session.list(Some(""), Some("*")) {
+        for n in names.iter() {
+            let raw = n.name().to_string();
+            let decoded = decode_imap_utf7(&raw);
+            let has_draft_attr = n
+                .attributes()
+                .iter()
+                .any(|a| format!("{:?}", a).to_ascii_lowercase().contains("draft"));
+            discovered.push((raw, decoded, has_draft_attr));
+        }
+    }
+
+    let lower_cfg = trimmed.to_ascii_lowercase();
+    let is_draft_intent = trimmed.is_empty()
+        || lower_cfg == "auto"
+        || lower_cfg == "drafts"
+        || lower_cfg == "draft"
+        || lower_cfg == "[gmail]/drafts"
+        || lower_cfg == "&g0l6p3ux-"
+        || lower_cfg == "&g0l6pw-"
+        || trimmed == "草稿箱"
+        || trimmed == "草稿";
+
+    let mut candidates: Vec<String> = Vec::new();
+
+    // Exact case-insensitive match against discovered raw or decoded folder names
+    for (raw, decoded, _) in &discovered {
+        if raw.eq_ignore_ascii_case(trimmed) || decoded.eq_ignore_ascii_case(trimmed) {
+            if !candidates.contains(raw) {
+                candidates.push(raw.clone());
+            }
+        }
+    }
+
+    if is_draft_intent {
+        // 1. RFC 6154 \Drafts SPECIAL-USE attribute
+        for (raw, _, has_draft_attr) in &discovered {
+            if *has_draft_attr && !candidates.contains(raw) {
+                candidates.push(raw.clone());
+            }
+        }
+        // 2. Common Chinese & English Drafts folder names (full name or leaf after '/' or '.')
+        for (raw, decoded, _) in &discovered {
+            let leaf = decoded
+                .rsplit(['/', '.'])
+                .next()
+                .unwrap_or(decoded.as_str())
+                .trim();
+            let leaf_lower = leaf.to_ascii_lowercase();
+            if (leaf == "草稿箱"
+                || leaf == "草稿"
+                || leaf_lower == "drafts"
+                || leaf_lower == "draft")
+                && !candidates.contains(raw)
+            {
+                candidates.push(raw.clone());
+            }
+        }
+        // 3. Fallback standard wire names in case LIST output was restricted
+        for fallback in [
+            "&g0l6P3ux-",
+            "&g0l6Pw-",
+            "Draft",
+            "Drafts",
+            "INBOX.Drafts",
+            "INBOX/Drafts",
+        ] {
+            let s = fallback.to_string();
+            if s != primary_wire && !candidates.contains(&s) {
+                candidates.push(s);
+            }
+        }
+    }
+
+    for cand in candidates {
+        if let Ok(mb) = session.select(&cand) {
+            let decoded = decode_imap_utf7(&cand);
+            info!(
+                configured = %trimmed,
+                resolved_wire = %cand,
+                resolved_display = %decoded,
+                "Auto-resolved IMAP Drafts folder"
+            );
+            return Ok((mb, cand));
+        }
+    }
+
+    let available_desc = if discovered.is_empty() {
+        "未能通过 LIST 获取文件夹列表".to_string()
+    } else {
+        discovered
+            .iter()
+            .map(|(raw, dec, is_dr)| {
+                let tag = if *is_dr { " [\\Drafts]" } else { "" };
+                if raw == dec {
+                    format!("{}{}", raw, tag)
+                } else {
+                    format!("{} ({}){}", dec, raw, tag)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let base_err = first_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "folder not found".to_string());
+    Err(anyhow!(
+        "无法打开草稿箱文件夹 '{}' ({})；当前邮箱可用文件夹: [{}]",
+        trimmed,
+        base_err,
+        available_desc
+    ))
+}
+
+/// Encodes non-ASCII folder names (such as `草稿箱`) into RFC 3501 Section 5.1.3 Modified UTF-7.
+/// Pure ASCII inputs (e.g. `Drafts` or already-encoded `&g0l6P3ux-`) are preserved as-is.
+pub fn encode_imap_utf7_if_needed(input: &str) -> String {
+    if input.is_ascii() {
+        return input.to_string();
+    }
+    let mut out = String::new();
+    let mut utf16_buf: Vec<u8> = Vec::new();
+
+    let flush_utf16 = |buf: &mut Vec<u8>, dst: &mut String| {
+        if !buf.is_empty() {
+            let b64 = BASE64_NO_PAD.encode(&buf).replace('/', ",");
+            dst.push('&');
+            dst.push_str(&b64);
+            dst.push('-');
+            buf.clear();
+        }
+    };
+
+    for ch in input.chars() {
+        let code = ch as u32;
+        if (0x20..=0x7e).contains(&code) {
+            flush_utf16(&mut utf16_buf, &mut out);
+            if ch == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(ch);
+            }
+        } else {
+            let mut u16_pair = [0u16; 2];
+            for u in ch.encode_utf16(&mut u16_pair) {
+                utf16_buf.extend_from_slice(&u.to_be_bytes());
+            }
+        }
+    }
+    flush_utf16(&mut utf16_buf, &mut out);
+    out
+}
+
+/// Decodes RFC 3501 Modified UTF-7 mailbox names (e.g. `&g0l6P3ux-` -> `草稿箱`) for display & matching.
+pub fn decode_imap_utf7(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some(rel_end) = bytes[i + 1..].iter().position(|&b| b == b'-') {
+                if rel_end == 0 {
+                    out.push('&');
+                } else {
+                    let b64_mod =
+                        String::from_utf8_lossy(&bytes[i + 1..i + 1 + rel_end]).replace(',', "/");
+                    let pad = (4 - (b64_mod.len() % 4)) % 4;
+                    let padded = format!("{}{}", b64_mod, "=".repeat(pad));
+                    if let Ok(decoded_bytes) = BASE64_STD.decode(padded.as_bytes()) {
+                        if decoded_bytes.len() % 2 == 0 {
+                            let u16s: Vec<u16> = decoded_bytes
+                                .chunks_exact(2)
+                                .map(| pair| u16::from_be_bytes([pair[0], pair[1]]))
+                                .collect();
+                            out.push_str(&String::from_utf16_lossy(&u16s));
+                        } else {
+                            out.push_str(&String::from_utf8_lossy(&bytes[i..=i + 1 + rel_end]));
+                        }
+                    } else {
+                        out.push_str(&String::from_utf8_lossy(&bytes[i..=i + 1 + rel_end]));
+                    }
+                }
+                i += rel_end + 2;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
 
