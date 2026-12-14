@@ -82,7 +82,7 @@ impl MailSyncWorker {
             .poll_and_consume_drafts(uid_validity, last_seen_uid, include_all_for_gc)
             .await
         {
-            error!(error = %e, "Drafts polling phase encountered an error");
+            error!(error = %format!("{:#}", e), "Drafts polling phase encountered an error");
         }
 
         self.flush_outbound_bundles().await;

@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-Slow Mail Transport Proxy Protocol (SMTPP) - Python Stateful Client SDK & CLI
-Implements External WebSocket Protocol (EWSP/1.0) over WSS/WS.
+Slow Mail Transport Proxy Protocol (SMTPP) - Sending Proxy Client SDK & CLI
 
-Features:
-- Zero external dependency required: uses `websockets` if installed, otherwise falls back
-  automatically to a built-in RFC 6455 `asyncio` + `ssl` WebSocket client transport.
-- Stateful authentication (`AUTH` with Token + optional Codename / automatic IP binding).
-- Asynchronous slow-link lifecycle tracking (`QUEUED` -> `APPENDED` -> `PEER_ACKED` -> `DELIVERED`).
-- Automatic `DELIVER_ACK` confirmation, background `PING`/`PONG` keepalive, and auto-reconnect.
-- CLI modes: `interactive`, `send`, and `listen`.
+Architecture:
+  There is NO receiving client on the remote end. Only sending clients exist:
+  [Local App / curl / Browser] -> [Python Sending Client] -> (WSS/WS) -> [Entry Rust Server]
+      -> (60s Encrypted 45MB MIME Attachment in Shared IMAP Drafts) ->
+  [Exit Rust Server] -> (Direct Outbound TCP Connect) -> [Target Host:Port Service]
+
+CLI Modes:
+  1. `forward`: Map local TCP port(s) (`-L 13000:B_SERVER:3000`) to remote target services
+  2. `http`   : Execute an HTTP/1.1 request against `<CODENAME>:<PORT>` (supports 45MB+ files)
+  3. `tcp`    : Send raw TCP payload / file to `<CODENAME>:<PORT>` and capture response
+  4. `routes` : List available target codenames and their permitted target `ports`
 """
 
 from __future__ import annotations
@@ -20,16 +23,14 @@ import base64
 import hashlib
 import json
 import logging
-import mimetypes
 import os
 import socket
 import ssl
 import struct
-import sys
 import time
 import urllib.parse
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -42,7 +43,9 @@ except ImportError:
 
 PROTOCOL_VERSION = 1
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-MAX_WS_FRAME_BYTES = 128 * 1024 * 1024  # 128 MiB WebSocket frame budget for 45 MiB+ files
+MAX_WS_FRAME_BYTES = 128 * 1024 * 1024  # 128 MiB WebSocket frame budget
+
+logger = logging.getLogger("smtpp.client")
 
 
 def _fast_xor_mask(data: bytes, mask4: bytes) -> bytes:
@@ -57,7 +60,7 @@ def _fast_xor_mask(data: bytes, mask4: bytes) -> bytes:
 async def _connect_bound_socket(
     host: str, port: int, local_port: int, timeout: float
 ) -> socket.socket:
-    """Creates a TCP socket bound to `local_port` (with SO_REUSEADDR) and connects to `(host, port)`."""
+    """Creates a TCP socket bound to `local_port` (when `ws.source_ports` is used)."""
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     last_err: Optional[Exception] = None
@@ -66,7 +69,11 @@ async def _connect_bound_socket(
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.setblocking(False)
-            bind_addr = ("::", local_port, 0, 0) if family == socket.AF_INET6 else ("0.0.0.0", local_port)
+            bind_addr = (
+                ("::", local_port, 0, 0)
+                if family == socket.AF_INET6
+                else ("0.0.0.0", local_port)
+            )
             sock.bind(bind_addr)
             await asyncio.wait_for(loop.sock_connect(sock, sockaddr), timeout=timeout)
             return sock
@@ -74,17 +81,6 @@ async def _connect_bound_socket(
             last_err = exc
             sock.close()
     raise last_err or OSError(f"Failed to connect to {host}:{port} from local port {local_port}")
-
-STAGE_ORDER: Dict[str, int] = {
-    "QUEUED": 1,
-    "QUEUED_OFFLINE": 2,
-    "APPENDED": 2,
-    "PEER_ACKED": 3,
-    "DELIVERED": 4,
-    "FAILED": 99,
-}
-
-logger = logging.getLogger("smtpp.client")
 
 
 # ============================================================================
@@ -97,17 +93,15 @@ class WsClosedError(Exception):
 
 
 class SmtppAuthError(PermissionError):
-    """Raised when the SMTPP server rejects AUTH (invalid token, codename, or source IP)."""
+    """Raised when the SMTPP server rejects AUTH."""
+
+
+class SmtppProxyError(RuntimeError):
+    """Raised when the entry or exit server rejects or resets a proxied connection."""
 
 
 class StdlibAsyncWebSocket:
-    """Minimal, compliant RFC 6455 client transport built purely on `asyncio` and `ssl`."""
-
-    def __init__(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ) -> None:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._reader = reader
         self._writer = writer
         self._write_lock = asyncio.Lock()
@@ -207,21 +201,21 @@ class StdlibAsyncWebSocket:
         fragments: List[bytes] = []
         while True:
             fin, opcode, payload = await self._read_frame()
-            if opcode == 0x8:  # CLOSE
+            if opcode == 0x8:
                 self._closed = True
                 await self.close()
                 raise WsClosedError("WebSocket closed by remote server")
-            if opcode == 0x9:  # PING -> reply PONG
+            if opcode == 0x9:
                 await self._send_frame(opcode=0xA, payload=payload)
                 continue
-            if opcode == 0xA:  # PONG
+            if opcode == 0xA:
                 continue
             if opcode in (0x1, 0x0):
                 fragments.append(payload)
                 if fin:
                     return b"".join(fragments).decode("utf-8")
             else:
-                raise ValueError(f"Unexpected WebSocket frame opcode: {opcode}")
+                raise ValueError(f"Unexpected WebSocket opcode: {opcode}")
 
     async def close(self) -> None:
         if not self._closed:
@@ -240,7 +234,6 @@ class StdlibAsyncWebSocket:
         if self._closed and opcode != 0x8:
             raise WsClosedError("Cannot send on closed WebSocket")
 
-        # RFC 6455 Section 5.3: Client-to-server frames MUST be masked
         mask_key = os.urandom(4)
         first_byte = 0x80 | (opcode & 0x0F)
         length = len(payload)
@@ -275,11 +268,9 @@ class StdlibAsyncWebSocket:
         length = head[1] & 0x7F
 
         if length == 126:
-            ext = await self._reader.readexactly(2)
-            length = struct.unpack("!H", ext)[0]
+            length = struct.unpack("!H", await self._reader.readexactly(2))[0]
         elif length == 127:
-            ext = await self._reader.readexactly(8)
-            length = struct.unpack("!Q", ext)[0]
+            length = struct.unpack("!Q", await self._reader.readexactly(8))[0]
 
         mask_key = await self._reader.readexactly(4) if masked else b""
         payload = await self._reader.readexactly(length) if length > 0 else b""
@@ -290,8 +281,6 @@ class StdlibAsyncWebSocket:
 
 
 class _TransportAdapter:
-    """Unifies optional `websockets` library and built-in `StdlibAsyncWebSocket`."""
-
     def __init__(self, impl: Any, is_stdlib: bool) -> None:
         self._impl = impl
         self._is_stdlib = is_stdlib
@@ -339,137 +328,131 @@ class _TransportAdapter:
 
 
 # ============================================================================
-# Data Models & Outbound Lifecycle Handle
+# Duplex Proxy Stream & Status Models
 # ============================================================================
 
 
 @dataclass
-class InboundMessage:
-    msg_id: str
-    src_codename: str
-    dst_codename: str
-    content_type: str
-    payload: bytes
-    sent_at_ms: int
-    delivered_at_ms: int
-
-    def text(self, encoding: str = "utf-8") -> str:
-        return self.payload.decode(encoding, errors="replace")
-
-    def filename(self) -> Optional[str]:
-        """Extracts sanitized original filename from `content_type` parameter `name=...`."""
-        for part in self.content_type.split(";")[1:]:
-            if "=" in part:
-                k, v = part.split("=", 1)
-                if k.strip().lower() in ("name", "filename"):
-                    clean = Path(v.strip().strip("\"'")).name
-                    if clean:
-                        return clean
-        return None
-
-
-@dataclass
 class StatusEvent:
-    msg_id: str
-    client_req_id: Optional[str]
+    stream_id: str
     dst_codename: str
+    dst_port: int
     status: str
     detail: str
     ts_ms: int
 
 
-@dataclass
-class OutboundTracker:
-    client_req_id: str
-    dst_codename: str
-    msg_id: Optional[str] = None
-    latest_status: str = "SENDING"
-    latest_detail: str = ""
-    history: List[StatusEvent] = field(default_factory=list)
-    _cond: asyncio.Condition = field(default_factory=asyncio.Condition)
-
-    async def record_event(self, ev: StatusEvent) -> None:
-        async with self._cond:
-            self.msg_id = ev.msg_id
-            self.latest_status = ev.status
-            self.latest_detail = ev.detail
-            self.history.append(ev)
-            self._cond.notify_all()
-
-    async def wait_for_stage(self, target_stage: str, timeout: Optional[float] = None) -> StatusEvent:
-        """
-        Waits asynchronously until the message reaches at least `target_stage`
-        (`QUEUED`, `APPENDED`, `PEER_ACKED`, or `DELIVERED`), or raises RuntimeError on `FAILED`.
-        """
-        target_rank = STAGE_ORDER[target_stage.upper()]
-
-        async def _wait() -> StatusEvent:
-            async with self._cond:
-                while True:
-                    if self.latest_status == "FAILED":
-                        raise RuntimeError(f"Message delivery failed: {self.latest_detail}")
-                    curr_rank = STAGE_ORDER.get(self.latest_status, 0)
-                    if curr_rank >= target_rank and self.history:
-                        return self.history[-1]
-                    await self._cond.wait()
-
-        return await asyncio.wait_for(_wait(), timeout=timeout)
-
-
-MessageCallback = Callable[[InboundMessage], Awaitable[None]]
 StatusCallback = Callable[[StatusEvent], Awaitable[None]]
 
 
+class ProxyStream:
+    """Represents a single proxied TCP stream (`stream_id`) to `<dst_codename>:<dst_port>`."""
+
+    def __init__(
+        self,
+        client: "SmtppClient",
+        stream_id: str,
+        dst_codename: str,
+        dst_port: int,
+    ) -> None:
+        self._client = client
+        self.stream_id = stream_id
+        self.dst_codename = dst_codename
+        self.dst_port = dst_port
+        self._rx_queue: "asyncio.Queue[Optional[bytes]]" = asyncio.Queue()
+        self.error: Optional[str] = None
+        self.closed = False
+
+    def _feed_data(self, data: bytes, eof: bool) -> None:
+        if data:
+            self._rx_queue.put_nowait(data)
+        if eof and not self.closed:
+            self.closed = True
+            self._rx_queue.put_nowait(None)
+
+    def _feed_close(self, error: Optional[str]) -> None:
+        if error:
+            self.error = error
+        if not self.closed:
+            self.closed = True
+            self._rx_queue.put_nowait(None)
+
+    async def write(self, data: bytes, eof: bool = False) -> None:
+        await self._client._send_proxy_data(self.stream_id, data, eof=eof)
+
+    async def read_chunk(self, timeout: Optional[float] = None) -> Optional[bytes]:
+        """Reads the next response chunk (`None` on clean EOF; raises `SmtppProxyError` on error)."""
+        if timeout is None:
+            chunk = await self._rx_queue.get()
+        else:
+            chunk = await asyncio.wait_for(self._rx_queue.get(), timeout=timeout)
+        if chunk is None and self.error:
+            raise SmtppProxyError(self.error)
+        return chunk
+
+    async def read_all(self, timeout: float = 300.0) -> bytes:
+        """Reads until target TCP EOF (or raises `SmtppProxyError` if rejected/reset)."""
+        parts: List[bytes] = []
+
+        async def _collect() -> bytes:
+            while True:
+                chunk = await self.read_chunk()
+                if chunk is None:
+                    return b"".join(parts)
+                parts.append(chunk)
+
+        return await asyncio.wait_for(_collect(), timeout=timeout)
+
+    async def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            await self._client._send_proxy_close(self.stream_id)
+
+
 # ============================================================================
-# Stateful SMTPP Client SDK
+# Sending Proxy Client SDK
 # ============================================================================
 
 
 class SmtppClient:
-    """
-    Stateful External WebSocket Protocol (EWSP/1.0) client for SMTPP.
-    """
+    """Stateful Sending Proxy Client for SMTPP."""
 
     def __init__(
         self,
         url: str,
         token: str,
-        codename: Optional[str] = None,
+        source_id: Optional[str] = None,
         ssl_context: Optional[ssl.SSLContext] = None,
         heartbeat_secs: float = 25.0,
         auto_reconnect: bool = True,
-        on_message: Optional[MessageCallback] = None,
         on_status: Optional[StatusCallback] = None,
         force_stdlib_ws: bool = False,
         local_port: Optional[int] = None,
     ) -> None:
         self.url = url
         self.token = token
-        self.requested_codename = codename
+        self.requested_source_id = source_id
         self.ssl_context = ssl_context
         self.heartbeat_secs = heartbeat_secs
         self.auto_reconnect = auto_reconnect
-        self.on_message = on_message
         self.on_status = on_status
         self.force_stdlib_ws = force_stdlib_ws
         self.local_port = local_port
 
-        self.bound_codename: Optional[str] = None
+        self.source_id: Optional[str] = None
         self.node_id: Optional[str] = None
         self.poll_interval_secs: int = 60
-        self.destinations: List[Dict[str, Any]] = []
+        self.routes: List[Dict[str, Any]] = []
 
         self._ws: Optional[_TransportAdapter] = None
         self._connected_event = asyncio.Event()
         self._closing = False
         self._bg_tasks: List[asyncio.Task[Any]] = []
-        self._inbox: "asyncio.Queue[InboundMessage]" = asyncio.Queue()
-        self._trackers_by_req: Dict[str, OutboundTracker] = {}
-        self._trackers_by_msg: Dict[str, OutboundTracker] = {}
+        self._streams: Dict[str, ProxyStream] = {}
+        self._forward_servers: List[asyncio.AbstractServer] = []
         self._routes_waiters: List[asyncio.Future[List[Dict[str, Any]]]] = []
 
     async def start(self) -> None:
-        """Connects, authenticates, and spawns background reader + keepalive loops."""
         self._closing = False
         await self._connect_and_auth_once()
         self._bg_tasks = [
@@ -478,9 +461,13 @@ class SmtppClient:
         ]
 
     async def close(self) -> None:
-        """Gracefully closes the WebSocket session and stops background tasks."""
         self._closing = True
         self._connected_event.clear()
+        for srv in self._forward_servers:
+            srv.close()
+            await srv.wait_closed()
+        self._forward_servers.clear()
+
         if self._ws is not None:
             await self._ws.close()
             self._ws = None
@@ -490,53 +477,178 @@ class SmtppClient:
             await asyncio.gather(*self._bg_tasks, return_exceptions=True)
         self._bg_tasks.clear()
 
-    async def send_bytes(
+    async def open_stream(
         self,
         dst_codename: str,
-        payload: bytes,
-        content_type: str = "application/octet-stream",
-    ) -> OutboundTracker:
+        dst_port: int,
+        initial_data: bytes = b"",
+        eof: bool = False,
+    ) -> ProxyStream:
+        """Opens a proxied TCP connection via the server to `<dst_codename>:<dst_port>`."""
         await self._connected_event.wait()
         assert self._ws is not None
 
-        req_id = f"req-{uuid.uuid4().hex[:12]}"
-        tracker = OutboundTracker(client_req_id=req_id, dst_codename=dst_codename)
-        self._trackers_by_req[req_id] = tracker
+        stream_id = str(uuid.uuid4())
+        stream = ProxyStream(self, stream_id, dst_codename, dst_port)
+        self._streams[stream_id] = stream
 
         frame = {
-            "type": "SEND",
-            "client_req_id": req_id,
+            "type": "PROXY_OPEN",
+            "stream_id": stream_id,
             "dst_codename": dst_codename,
-            "content_type": content_type,
-            "payload_b64": base64.b64encode(payload).decode("ascii"),
+            "dst_port": int(dst_port),
+            "payload_b64": base64.b64encode(initial_data).decode("ascii") if initial_data else "",
+            "eof": bool(eof),
         }
         await self._ws.send_json(frame)
-        return tracker
+        return stream
 
-    async def send_text(self, dst_codename: str, text: str) -> OutboundTracker:
-        return await self.send_bytes(
+    async def proxy_request(
+        self,
+        dst_codename: str,
+        dst_port: int,
+        payload: bytes,
+        half_close: bool = True,
+        timeout: float = 300.0,
+    ) -> bytes:
+        """Sends a TCP/HTTP request payload to `<dst_codename>:<dst_port>` and awaits full reply."""
+        stream = await self.open_stream(
             dst_codename=dst_codename,
-            payload=text.encode("utf-8"),
-            content_type="text/plain; charset=utf-8",
+            dst_port=dst_port,
+            initial_data=payload,
+            eof=half_close,
         )
+        return await stream.read_all(timeout=timeout)
 
-    async def send_file(self, dst_codename: str, file_path: Path | str) -> OutboundTracker:
-        """Reads an image or arbitrary large file, guesses MIME type, and submits via SMTPP."""
-        fpath = Path(file_path).expanduser()
-        guessed_mime, _ = mimetypes.guess_type(fpath.name)
-        base_mime = guessed_mime or "application/octet-stream"
-        content_type = f"{base_mime}; name={fpath.name}"
-        return await self.send_bytes(
+    async def http_request(
+        self,
+        dst_codename: str,
+        dst_port: int,
+        method: str = "GET",
+        path: str = "/",
+        headers: Optional[Dict[str, str]] = None,
+        body: bytes = b"",
+        timeout: float = 300.0,
+    ) -> Tuple[str, Dict[str, str], bytes]:
+        """Executes an HTTP/1.1 request over the slow-mail proxy and parses the response."""
+        req_headers = {
+            "Host": f"{dst_codename.lower()}:{dst_port}",
+            "User-Agent": "SMTPP-Proxy-Client/2.1",
+            "Connection": "close",
+        }
+        if body:
+            req_headers["Content-Length"] = str(len(body))
+        if headers:
+            req_headers.update(headers)
+
+        hdr_lines = [f"{method.upper()} {path} HTTP/1.1"]
+        for k, v in req_headers.items():
+            hdr_lines.append(f"{k}: {v}")
+        raw_req = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("utf-8") + body
+
+        raw_resp = await self.proxy_request(
             dst_codename=dst_codename,
-            payload=fpath.read_bytes(),
-            content_type=content_type,
+            dst_port=dst_port,
+            payload=raw_req,
+            half_close=True,
+            timeout=timeout,
         )
+        return _parse_http_response(raw_resp)
 
-    async def recv_message(self, timeout: Optional[float] = None) -> InboundMessage:
-        """Pulls the next delivered message from the internal async inbox."""
-        if timeout is None:
-            return await self._inbox.get()
-        return await asyncio.wait_for(self._inbox.get(), timeout=timeout)
+    async def start_local_port_forward(
+        self,
+        bind_host: str,
+        bind_port: int,
+        dst_codename: str,
+        dst_port: int,
+        initial_coalesce_ms: int = 80,
+    ) -> int:
+        """
+        Listens locally on `bind_host:bind_port` and tunnels every incoming TCP connection
+        through the SMTPP proxy to `<dst_codename>:<dst_port>`. Returns actual bound local port.
+        """
+
+        async def _handle_local_client(
+            local_reader: asyncio.StreamReader, local_writer: asyncio.StreamWriter
+        ) -> None:
+            # Coalesce initial request burst (e.g. HTTP headers + body) into 0-RTT PROXY_OPEN!
+            initial_buf = bytearray()
+            local_eof = False
+            try:
+                first = await asyncio.wait_for(
+                    local_reader.read(65536), timeout=max(0.05, initial_coalesce_ms / 1000.0)
+                )
+                if not first:
+                    local_eof = True
+                else:
+                    initial_buf.extend(first)
+                    while len(initial_buf) < 4 * 1024 * 1024:
+                        more = await asyncio.wait_for(local_reader.read(65536), timeout=0.02)
+                        if not more:
+                            local_eof = True
+                            break
+                        initial_buf.extend(more)
+            except asyncio.TimeoutError:
+                pass
+            except Exception:
+                local_writer.close()
+                return
+
+            try:
+                stream = await self.open_stream(
+                    dst_codename=dst_codename,
+                    dst_port=dst_port,
+                    initial_data=bytes(initial_buf),
+                    eof=local_eof,
+                )
+            except Exception as exc:
+                logger.error("Failed to open proxy stream to %s:%d: %s", dst_codename, dst_port, exc)
+                local_writer.close()
+                return
+
+            async def _pump_tx() -> None:
+                if local_eof:
+                    return
+                try:
+                    while not stream.closed:
+                        data = await local_reader.read(65536)
+                        if not data:
+                            await stream.write(b"", eof=True)
+                            break
+                        await stream.write(data, eof=False)
+                except Exception:
+                    await stream.close()
+
+            async def _pump_rx() -> None:
+                try:
+                    while True:
+                        chunk = await stream.read_chunk()
+                        if chunk is None:
+                            break
+                        local_writer.write(chunk)
+                        await local_writer.drain()
+                except SmtppProxyError as exc:
+                    logger.warning("Remote proxy closed stream %s with error: %s", stream.stream_id[:8], exc)
+                finally:
+                    try:
+                        local_writer.close()
+                        await local_writer.wait_closed()
+                    except Exception:
+                        pass
+
+            await asyncio.gather(_pump_tx(), _pump_rx(), return_exceptions=True)
+
+        srv = await asyncio.start_server(_handle_local_client, bind_host, bind_port)
+        self._forward_servers.append(srv)
+        bound_port = srv.sockets[0].getsockname()[1]
+        logger.info(
+            "Local TCP tunnel listening: %s:%d ===(SMTPP)===> %s:%d",
+            bind_host,
+            bound_port,
+            dst_codename,
+            dst_port,
+        )
+        return bound_port
 
     async def refresh_routes(self, timeout: float = 5.0) -> List[Dict[str, Any]]:
         await self._connected_event.wait()
@@ -546,6 +658,26 @@ class SmtppClient:
         self._routes_waiters.append(fut)
         await self._ws.send_json({"type": "ROUTES"})
         return await asyncio.wait_for(fut, timeout=timeout)
+
+    async def _send_proxy_data(self, stream_id: str, data: bytes, eof: bool) -> None:
+        if not self._connected_event.is_set() or self._ws is None:
+            raise WsClosedError("WebSocket is not connected")
+        await self._ws.send_json(
+            {
+                "type": "PROXY_DATA",
+                "stream_id": stream_id,
+                "payload_b64": base64.b64encode(data).decode("ascii") if data else "",
+                "eof": bool(eof),
+            }
+        )
+
+    async def _send_proxy_close(self, stream_id: str) -> None:
+        self._streams.pop(stream_id, None)
+        if self._connected_event.is_set() and self._ws is not None:
+            try:
+                await self._ws.send_json({"type": "PROXY_CLOSE", "stream_id": stream_id})
+            except Exception:
+                pass
 
     async def _connect_and_auth_once(self) -> None:
         ws = await _TransportAdapter.connect(
@@ -559,8 +691,8 @@ class SmtppClient:
             "version": PROTOCOL_VERSION,
             "token": self.token,
         }
-        if self.requested_codename:
-            auth_frame["codename"] = self.requested_codename
+        if self.requested_source_id:
+            auth_frame["source_id"] = self.requested_source_id
 
         await ws.send_json(auth_frame)
         resp = await ws.recv_json()
@@ -574,18 +706,18 @@ class SmtppClient:
             raise ConnectionError(f"Unexpected handshake response: {resp}")
 
         self._ws = ws
-        self.bound_codename = resp["codename"]
+        self.source_id = resp["source_id"]
         self.node_id = resp["node_id"]
         self.poll_interval_secs = int(resp.get("poll_interval_secs", 60))
-        self.destinations = resp.get("destinations", [])
+        self.routes = resp.get("routes", [])
         self._connected_event.set()
 
         logger.info(
-            "Authenticated as '%s' on server '%s' (mail sync interval=%ds, offline pending=%d)",
-            self.bound_codename,
+            "Connected to entry server '%s' as '%s' (mail sync interval=%ds, %d target routes)",
             self.node_id,
+            self.source_id,
             self.poll_interval_secs,
-            resp.get("pending_offline_count", 0),
+            len(self.routes),
         )
 
     async def _session_supervisor_loop(self) -> None:
@@ -601,6 +733,10 @@ class SmtppClient:
                 logger.warning("WebSocket connection lost: %s", exc)
 
             self._connected_event.clear()
+            for st in list(self._streams.values()):
+                st._feed_close("Entry server WebSocket disconnected")
+            self._streams.clear()
+
             if self._ws is not None:
                 await self._ws.close()
                 self._ws = None
@@ -617,8 +753,8 @@ class SmtppClient:
                     break
                 except asyncio.CancelledError:
                     return
-                except PermissionError as exc:
-                    logger.error("Fatal authentication error on reconnect: %s", exc)
+                except SmtppAuthError as exc:
+                    logger.error("Authentication rejected on reconnect: %s", exc)
                     self._closing = True
                     return
                 except Exception as exc:
@@ -630,52 +766,41 @@ class SmtppClient:
             frame = await self._ws.recv_json()
             ftype = frame.get("type")
 
-            if ftype == "DELIVER":
-                raw_bytes = base64.b64decode(frame["payload_b64"])
-                msg = InboundMessage(
-                    msg_id=frame["msg_id"],
-                    src_codename=frame["src_codename"],
-                    dst_codename=frame["dst_codename"],
-                    content_type=frame.get("content_type", "application/octet-stream"),
-                    payload=raw_bytes,
-                    sent_at_ms=int(frame.get("sent_at_ms", 0)),
-                    delivered_at_ms=int(frame.get("delivered_at_ms", 0)),
-                )
-                await self._inbox.put(msg)
-                if self.on_message is not None:
-                    await self.on_message(msg)
+            if ftype == "PROXY_DATA":
+                sid = frame["stream_id"]
+                st = self._streams.get(sid)
+                if st is not None:
+                    b64 = frame.get("payload_b64", "")
+                    raw = base64.b64decode(b64) if b64 else b""
+                    eof = bool(frame.get("eof", False))
+                    st._feed_data(raw, eof=eof)
+                    if eof:
+                        self._streams.pop(sid, None)
 
-                # Confirm receipt to Rust server so offline queue pops & sender gets DELIVERED receipt
-                if self._ws is not None:
-                    await self._ws.send_json({"type": "DELIVER_ACK", "msg_id": msg.msg_id})
+            elif ftype == "PROXY_CLOSE":
+                sid = frame["stream_id"]
+                st = self._streams.pop(sid, None)
+                if st is not None:
+                    st._feed_close(frame.get("error"))
 
             elif ftype == "STATUS":
                 ev = StatusEvent(
-                    msg_id=frame["msg_id"],
-                    client_req_id=frame.get("client_req_id"),
+                    stream_id=frame["stream_id"],
                     dst_codename=frame["dst_codename"],
+                    dst_port=int(frame["dst_port"]),
                     status=frame["status"],
                     detail=frame.get("detail", ""),
                     ts_ms=int(frame.get("ts_ms", 0)),
                 )
-                tracker = None
-                if ev.client_req_id and ev.client_req_id in self._trackers_by_req:
-                    tracker = self._trackers_by_req[ev.client_req_id]
-                    self._trackers_by_msg[ev.msg_id] = tracker
-                elif ev.msg_id in self._trackers_by_msg:
-                    tracker = self._trackers_by_msg[ev.msg_id]
-
-                if tracker is not None:
-                    await tracker.record_event(ev)
                 if self.on_status is not None:
                     await self.on_status(ev)
 
             elif ftype == "ROUTES_RESP":
-                self.destinations = frame.get("destinations", [])
+                self.routes = frame.get("routes", [])
                 while self._routes_waiters:
-                    waiter = self._routes_waiters.pop(0)
-                    if not waiter.done():
-                        waiter.set_result(self.destinations)
+                    w = self._routes_waiters.pop(0)
+                    if not w.done():
+                        w.set_result(self.routes)
 
             elif ftype == "PONG":
                 logger.debug("Received keepalive PONG (ts_ms=%s)", frame.get("ts_ms"))
@@ -688,15 +813,61 @@ class SmtppClient:
             await asyncio.sleep(self.heartbeat_secs)
             if self._connected_event.is_set() and self._ws is not None:
                 try:
-                    await self._ws.send_json(
-                        {"type": "PING", "ts_ms": int(time.time() * 1000)}
-                    )
+                    await self._ws.send_json({"type": "PING", "ts_ms": int(time.time() * 1000)})
                 except Exception:
                     pass
 
 
+def _parse_http_response(raw: bytes) -> Tuple[str, Dict[str, str], bytes]:
+    sep = b"\r\n\r\n"
+    idx = raw.find(sep)
+    if idx == -1:
+        sep = b"\n\n"
+        idx = raw.find(sep)
+    if idx == -1:
+        return "RAW", {}, raw
+
+    hdr_block = raw[:idx].decode("latin1", errors="replace")
+    body = raw[idx + len(sep) :]
+    lines = hdr_block.splitlines()
+    status_line = lines[0].strip() if lines else "HTTP/1.1 000 Unknown"
+    headers: Dict[str, str] = {}
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip()] = v.strip()
+
+    if headers.get("Transfer-Encoding", "").lower() == "chunked" or headers.get(
+        "transfer-encoding", ""
+    ).lower() == "chunked":
+        body = _decode_chunked_body(body)
+
+    return status_line, headers, body
+
+
+def _decode_chunked_body(raw: bytes) -> bytes:
+    out = bytearray()
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        line_end = raw.find(b"\r\n", pos)
+        if line_end == -1:
+            break
+        size_str = raw[pos:line_end].split(b";", 1)[0].strip()
+        try:
+            chunk_sz = int(size_str, 16)
+        except ValueError:
+            return raw
+        pos = line_end + 2
+        if chunk_sz == 0:
+            break
+        out.extend(raw[pos : pos + chunk_sz])
+        pos += chunk_sz + 2
+    return bytes(out)
+
+
 # ============================================================================
-# CLI Commands (`interactive`, `send`, `listen`)
+# CLI Implementation (`forward`, `http`, `tcp`, `routes`)
 # ============================================================================
 
 
@@ -708,117 +879,55 @@ def _build_ssl_context(ca_cert: Optional[str], insecure: bool) -> Optional[ssl.S
     return ctx
 
 
-async def _print_inbound(msg: InboundMessage, save_dir: Optional[Path] = None) -> None:
-    latency_s = max(0.0, (msg.delivered_at_ms - msg.sent_at_ms) / 1000.0)
-    orig_name = msg.filename()
-    is_binary_file = orig_name is not None or not (
-        "text" in msg.content_type or "json" in msg.content_type
-    )
-    if save_dir is not None or (orig_name is not None and is_binary_file):
-        target_dir = save_dir if save_dir is not None else Path("./smtpp_downloads")
-        target_dir.mkdir(parents=True, exist_ok=True)
-        suffix_name = orig_name if orig_name else f"{msg.msg_id}.bin"
-        out_file = target_dir / f"{msg.src_codename}_{msg.msg_id[:8]}_{suffix_name}"
-        out_file.write_bytes(msg.payload)
-        print(
-            f"\n[DELIVER-FILE] {msg.src_codename} -> {msg.dst_codename} | type={msg.content_type} "
-            f"| {len(msg.payload)} bytes | transit={latency_s:.1f}s | saved={out_file}",
-            flush=True,
-        )
-    elif not is_binary_file:
-        print(
-            f"\n[DELIVER] {msg.src_codename} -> {msg.dst_codename} "
-            f"(transit={latency_s:.1f}s, id={msg.msg_id[:8]}): {msg.text()}",
-            flush=True,
-        )
-    else:
-        print(
-            f"\n[DELIVER] {msg.src_codename} -> {msg.dst_codename} "
-            f"(binary {len(msg.payload)} bytes, type={msg.content_type}, id={msg.msg_id[:8]})",
-            flush=True,
-        )
-
-
 async def _print_status(ev: StatusEvent) -> None:
     print(
-        f"[STATUS] msg={ev.msg_id[:8]} -> {ev.dst_codename} | {ev.status}: {ev.detail}",
+        f"[STATUS] stream={ev.stream_id[:8]} -> {ev.dst_codename}:{ev.dst_port} "
+        f"| {ev.status}: {ev.detail}",
         flush=True,
     )
 
 
-async def _run_interactive_cli(args: argparse.Namespace) -> None:
+def _parse_forward_spec(spec: str) -> Tuple[str, int, str, int]:
+    """Parses `[bind_host:]local_port:CODENAME:target_port`."""
+    parts = spec.split(":")
+    if len(parts) == 3:
+        return "127.0.0.1", int(parts[0]), parts[1], int(parts[2])
+    if len(parts) == 4:
+        return parts[0], int(parts[1]), parts[2], int(parts[3])
+    raise ValueError(
+        f"Invalid -L spec {spec!r}; expected 'LOCAL_PORT:CODENAME:TARGET_PORT' "
+        f"or 'BIND_IP:LOCAL_PORT:CODENAME:TARGET_PORT'"
+    )
+
+
+async def _run_forward_cli(args: argparse.Namespace) -> None:
     ssl_ctx = _build_ssl_context(args.ca_cert, args.insecure) if args.url.startswith("wss://") else None
     client = SmtppClient(
         url=args.url,
         token=args.token,
-        codename=args.codename,
+        source_id=args.source_id,
         ssl_context=ssl_ctx,
-        on_message=_print_inbound,
         on_status=_print_status,
         local_port=args.local_port,
     )
     await client.start()
-
-    print(
-        f"=== SMTPP Interactive Console ===\n"
-        f"Bound Codename : {client.bound_codename} (Server Node: {client.node_id})\n"
-        f"Mail Sync Cycle: {client.poll_interval_secs}s\n"
-        f"Commands:\n"
-        f"  /routes                   List reachable destination codenames\n"
-        f"  /send <CODENAME> <TEXT>   Send UTF-8 text message via SMTPP\n"
-        f"  /sendfile <CODENAME> <F>  Send local file (auto-fragmented if large)\n"
-        f"  /quit                     Disconnect and exit\n"
-    )
-
-    loop = asyncio.get_running_loop()
     try:
+        for spec in args.listen:
+            b_host, b_port, code, t_port = _parse_forward_spec(spec)
+            await client.start_local_port_forward(b_host, b_port, code, t_port)
+        print("SMTPP local port-forward tunnels active. Press Ctrl-C to stop.")
         while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-            cmd = line.strip()
-            if not cmd:
-                continue
-            if cmd in ("/quit", "/exit"):
-                break
-            if cmd == "/routes":
-                routes = await client.refresh_routes()
-                for r in routes:
-                    scope = "LOCAL" if r.get("local") else "REMOTE-MAIL"
-                    print(f"  - {r['codename']:16s} [{scope:11s}] {r.get('description', '')}")
-                continue
-            if cmd.startswith("/send "):
-                parts = cmd.split(" ", 2)
-                if len(parts) < 3:
-                    print("Usage: /send <DST_CODENAME> <MESSAGE>")
-                    continue
-                await client.send_text(parts[1], parts[2])
-                continue
-            if cmd.startswith("/sendfile "):
-                parts = cmd.split(" ", 2)
-                if len(parts) < 3:
-                    print("Usage: /sendfile <DST_CODENAME> <FILE_PATH>")
-                    continue
-                fpath = Path(parts[2]).expanduser()
-                if not fpath.is_file():
-                    print(f"File not found: {fpath}")
-                    continue
-                size_bytes = fpath.stat().st_size
-                await client.send_file(parts[1], fpath)
-                print(f"Submitted file '{fpath.name}' ({size_bytes} bytes) to {parts[1]}")
-                continue
-
-            print("Unknown command. Type /routes, /send, /sendfile, or /quit.")
+            await asyncio.sleep(3600)
     finally:
         await client.close()
 
 
-async def _run_send_cli(args: argparse.Namespace) -> None:
+async def _run_http_cli(args: argparse.Namespace) -> None:
     ssl_ctx = _build_ssl_context(args.ca_cert, args.insecure) if args.url.startswith("wss://") else None
     client = SmtppClient(
         url=args.url,
         token=args.token,
-        codename=args.codename,
+        source_id=args.source_id,
         ssl_context=ssl_ctx,
         auto_reconnect=False,
         on_status=_print_status,
@@ -826,86 +935,151 @@ async def _run_send_cli(args: argparse.Namespace) -> None:
     )
     await client.start()
     try:
-        if args.file:
-            tracker = await client.send_file(args.to, args.file)
-        else:
-            tracker = await client.send_text(args.to, args.message or "")
+        body = b""
+        headers: Dict[str, str] = {}
+        for h in args.header or []:
+            if ":" in h:
+                k, v = h.split(":", 1)
+                headers[k.strip()] = v.strip()
 
-        ev = await tracker.wait_for_stage(args.wait_stage, timeout=args.timeout)
-        print(f"Reached target stage '{ev.status}' (msg_id={ev.msg_id})")
+        if args.upload_file:
+            fpath = Path(args.upload_file).expanduser()
+            body = fpath.read_bytes()
+            headers.setdefault("Content-Type", "application/octet-stream")
+        elif args.data:
+            body = args.data.encode("utf-8")
+
+        status_line, resp_hdrs, resp_body = await client.http_request(
+            dst_codename=args.to,
+            dst_port=args.port,
+            method=args.method,
+            path=args.path,
+            headers=headers,
+            body=body,
+            timeout=args.timeout,
+        )
+        print(f"\n=== {status_line} ===")
+        for k, v in resp_hdrs.items():
+            print(f"{k}: {v}")
+        print(f"--- Body ({len(resp_body)} bytes) ---")
+        if args.out:
+            out_path = Path(args.out).expanduser()
+            out_path.write_bytes(resp_body)
+            print(f"Saved response body to {out_path}")
+        else:
+            print(resp_body.decode("utf-8", errors="replace"))
     finally:
         await client.close()
 
 
-async def _run_listen_cli(args: argparse.Namespace) -> None:
+async def _run_tcp_cli(args: argparse.Namespace) -> None:
     ssl_ctx = _build_ssl_context(args.ca_cert, args.insecure) if args.url.startswith("wss://") else None
-    save_dir = Path(args.save_dir).expanduser() if args.save_dir else None
-
-    async def _on_msg(m: InboundMessage) -> None:
-        await _print_inbound(m, save_dir=save_dir)
-
     client = SmtppClient(
         url=args.url,
         token=args.token,
-        codename=args.codename,
+        source_id=args.source_id,
         ssl_context=ssl_ctx,
-        on_message=_on_msg,
+        auto_reconnect=False,
+        on_status=_print_status,
         local_port=args.local_port,
     )
     await client.start()
-    print(f"Listening for incoming SMTPP messages as '{client.bound_codename}'... (Ctrl-C to stop)")
     try:
-        while True:
-            await asyncio.sleep(3600)
+        payload = (
+            Path(args.file).expanduser().read_bytes()
+            if args.file
+            else (args.data or "").encode("utf-8")
+        )
+        resp = await client.proxy_request(
+            dst_codename=args.to,
+            dst_port=args.port,
+            payload=payload,
+            half_close=True,
+            timeout=args.timeout,
+        )
+        if args.out:
+            Path(args.out).expanduser().write_bytes(resp)
+            print(f"Saved {len(resp)} response bytes to {args.out}")
+        else:
+            print(f"\n=== Received {len(resp)} bytes ===")
+            print(resp.decode("utf-8", errors="replace"))
+    finally:
+        await client.close()
+
+
+async def _run_routes_cli(args: argparse.Namespace) -> None:
+    ssl_ctx = _build_ssl_context(args.ca_cert, args.insecure) if args.url.startswith("wss://") else None
+    client = SmtppClient(
+        url=args.url,
+        token=args.token,
+        source_id=args.source_id,
+        ssl_context=ssl_ctx,
+        auto_reconnect=False,
+        local_port=args.local_port,
+    )
+    await client.start()
+    try:
+        routes = await client.refresh_routes()
+        print(f"Entry Server: {client.node_id} (poll interval: {client.poll_interval_secs}s)")
+        for r in routes:
+            scope = "LOCAL-DIRECT" if r.get("local") else "REMOTE-MAIL"
+            ports = r.get("allowed_ports")
+            port_desc = f"ports={ports}" if ports else "ports=ANY (unrestricted)"
+            print(f"  - {r['codename']:14s} [{scope:12s}] {port_desc:26s} | {r.get('description', '')}")
     finally:
         await client.close()
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="SMTPP Python Stateful WebSocket Client")
-    parser.add_argument("--url", default="ws://127.0.0.1:9001", help="Rust Server WS/WSS URL")
-    parser.add_argument("--token", required=True, help="WebSocket shared authentication token")
+    parser = argparse.ArgumentParser(description="SMTPP Sending Proxy Client (TCP Tunnel & HTTP Proxy)")
+    parser.add_argument("--url", default="ws://127.0.0.1:36001", help="Entry Rust Server WS/WSS URL")
+    parser.add_argument("--token", required=True, help="WebSocket authentication token")
     parser.add_argument(
-        "--codename",
+        "--source-id",
         default=None,
-        help="Local endpoint codename (optional if client IP/port uniquely identifies route)",
+        help="Optional caller source_id (used only if server configures allowed_sources)",
     )
     parser.add_argument(
         "--local-port",
         type=int,
         default=None,
-        help="Bind client TCP socket to a specific whitelisted local port (when server route sets 'ports')",
+        help="Optional client TCP source port (used only if server configures ws.source_ports)",
     )
     parser.add_argument("--ca-cert", default=None, help="CA PEM certificate path for WSS")
-    parser.add_argument(
-        "--insecure",
-        action="store_true",
-        help="Skip TLS certificate hostname/CA verification (dev self-signed WSS)",
-    )
+    parser.add_argument("--insecure", action="store_true", help="Skip TLS verification for self-signed WSS")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
 
     sub = parser.add_subparsers(dest="mode", required=True)
 
-    sub.add_parser("interactive", help="Start interactive full-duplex REPL console")
-
-    p_send = sub.add_parser("send", help="Send a text or file message to a destination codename")
-    p_send.add_argument("--to", required=True, help="Destination codename (e.g. BRAVO_CORE)")
-    p_send.add_argument("--message", default=None, help="UTF-8 text message content")
-    p_send.add_argument("--file", default=None, help="Path to file to send as binary payload")
-    p_send.add_argument(
-        "--wait-stage",
-        default="QUEUED",
-        choices=["QUEUED", "APPENDED", "PEER_ACKED", "DELIVERED"],
-        help="Lifecycle receipt stage to wait for before exiting (default: QUEUED)",
+    p_fwd = sub.add_parser("forward", help="Map local TCP port(s) to remote target codename:port")
+    p_fwd.add_argument(
+        "-L",
+        "--listen",
+        action="append",
+        required=True,
+        help="Tunnel spec: LOCAL_PORT:CODENAME:TARGET_PORT (e.g. 13000:B_SERVER:3000)",
     )
-    p_send.add_argument("--timeout", type=float, default=300.0, help="Max wait seconds")
 
-    p_listen = sub.add_parser("listen", help="Continuously receive and acknowledge messages")
-    p_listen.add_argument(
-        "--save-dir",
-        default=None,
-        help="Optional directory to save incoming payloads as files",
-    )
+    p_http = sub.add_parser("http", help="Send HTTP/1.1 request to remote target codename:port")
+    p_http.add_argument("--to", "--dst", dest="to", required=True, help="Target codename (e.g. B_SERVER)")
+    p_http.add_argument("--port", type=int, required=True, help="Target service port (e.g. 3000)")
+    p_http.add_argument("--method", default="GET", help="HTTP method (GET, POST, PUT, ...)")
+    p_http.add_argument("--path", default="/", help="HTTP request path (e.g. /api/status)")
+    p_http.add_argument("-H", "--header", action="append", help="Extra HTTP header 'Key: Value'")
+    p_http.add_argument("--data", default=None, help="UTF-8 request body string")
+    p_http.add_argument("--upload-file", default=None, help="Send local file as binary HTTP body")
+    p_http.add_argument("--out", default=None, help="Save response body to local file (images/archives)")
+    p_http.add_argument("--timeout", type=float, default=300.0, help="Max wait seconds across mail sync")
+
+    p_tcp = sub.add_parser("tcp", help="Send raw TCP payload to remote target codename:port")
+    p_tcp.add_argument("--to", "--dst", dest="to", required=True, help="Target codename (e.g. B_SERVER)")
+    p_tcp.add_argument("--port", type=int, required=True, help="Target service port")
+    p_tcp.add_argument("--data", default=None, help="UTF-8 string payload")
+    p_tcp.add_argument("--file", default=None, help="Binary file payload")
+    p_tcp.add_argument("--out", default=None, help="Optional output file for response bytes")
+    p_tcp.add_argument("--timeout", type=float, default=300.0, help="Max wait seconds")
+
+    sub.add_parser("routes", help="Query available target codenames and permitted target ports")
 
     return parser
 
@@ -920,16 +1094,16 @@ def main() -> None:
     )
 
     try:
-        if args.mode == "interactive":
-            asyncio.run(_run_interactive_cli(args))
-        elif args.mode == "send":
-            if not args.message and not args.file:
-                parser.error("send mode requires either --message or --file")
-            asyncio.run(_run_send_cli(args))
-        elif args.mode == "listen":
-            asyncio.run(_run_listen_cli(args))
+        if args.mode == "forward":
+            asyncio.run(_run_forward_cli(args))
+        elif args.mode == "http":
+            asyncio.run(_run_http_cli(args))
+        elif args.mode == "tcp":
+            asyncio.run(_run_tcp_cli(args))
+        elif args.mode == "routes":
+            asyncio.run(_run_routes_cli(args))
     except KeyboardInterrupt:
-        print("\nInterrupted by user.")
+        print("\nStopped by user.")
 
 
 if __name__ == "__main__":

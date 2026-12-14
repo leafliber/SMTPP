@@ -5,6 +5,8 @@
 [node]
 node_id = "server_a"
 peer_nodes = ["server_b"]
+# Docker 容器内运行且需将 localhost 路由映射至宿主机端口服务时取消注释：
+# localhost_alias = "host.docker.internal"
 
 [ws]
 listen_addr = "0.0.0.0:9001"
@@ -12,8 +14,12 @@ auth_token = "smtpp-zone-a-secret-token-change-me"
 # 生产环境建议配置 TLS 证书开启 wss:// 加密连接：
 # tls_cert_path = "certs/server_a.crt"
 # tls_key_path  = "certs/server_a.key"
+
+# 可选全局客户端来源限制（默认不配置 = 不限制客户端源 IP 与源端口）：
+# source_ips   = ["localhost", "10.10.1.0/24"]
+# source_ports = [40001, 40002]
 handshake_timeout_secs = 10
-offline_queue_limit = 256
+max_ws_frame_bytes = 134217728
 
 [mail]
 driver = "imap"
@@ -31,7 +37,7 @@ poll_jitter_secs = 5
 # 64 位十六进制 (256-bit) 预共享主密钥，所有共享该草稿箱的 Rust 服务端必须一致
 psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
 
-# 单封草稿二进制文件附件默认上限 (45 MiB = 47,185,920 Bytes) 与超大文件自动分片阈值 (44 MiB)
+# 单封草稿二进制文件附件默认上限 (45 MiB = 47,185,920 Bytes) 与超大载荷自动切片阈值 (44 MiB)
 max_attachment_bytes = 47185920
 max_fragment_bytes = 46137344
 ack_timeout_secs = 180
@@ -41,32 +47,36 @@ reassembly_timeout_secs = 600
 dedup_window_size = 4096
 
 # =============================================================================
-# 手动指定的静态目的地代号与主机/端口路由表（两端服务端保持一致）
-#   - client_ip : 支持具体 IPv4/IPv6 或 "localhost"（代表服务端本机地址）
-#   - ports     : 可选端口白名单（如 ports = [51001, 51002]）；不写该字段表明不限制端口
+# 静态目的地代号与出站代理目标路由表（两端服务端保持一致）
+#   - client_ip       : 出口服务端代理连接的目标地址（支持具体 IP、域名或 "localhost"）
+#   - ports           : 仅限制连接的目标端口白名单；不写该字段表明不限制目标端口
+#   - source_ips      : 【独立来源限制】允许调用该路由的客户端源 IP/CIDR（默认不配置 = 不限制）
+#   - source_ports    : 【独立来源限制】允许调用该路由的客户端源端口（默认不配置 = 不限制）
+#   - allowed_sources : 【独立来源限制】允许调用该路由的 source_id/node（默认不配置 = 不限制）
 # =============================================================================
 
 [[routes]]
-codename = "ALPHA_OPS"
+codename = "A_SERVER"
 owner_node = "server_a"
 client_ip = "localhost"
-# ports = [51001, 51002]
-description = "Zone A 本机运维控制终端"
+ports = [31001, 31002]
+description = "Zone A 本机受限目标端口服务"
 
 [[routes]]
-codename = "ALPHA_SENSOR"
+codename = "B_SERVER"
+owner_node = "server_b"
+client_ip = "localhost"
+ports = [3000, 3001]
+description = "Zone B 本机受限目标端口服务"
+
+[[routes]]
+codename = "A_EQ12"
 owner_node = "server_a"
 client_ip = "10.10.1.12"
-description = "Zone A 数据采集客户端"
+description = "Zone A 内网主机目标（不限目标端口）"
 
 [[routes]]
 codename = "BRAVO_CORE"
 owner_node = "server_b"
 client_ip = "10.20.2.21"
-description = "Zone B 核心业务节点"
-
-[[routes]]
-codename = "BRAVO_AUDIT"
-owner_node = "server_b"
-client_ip = "10.20.2.22"
-description = "Zone B 审计归档节点"
+description = "Zone B 核心业务服务主机（不限目标端口）"

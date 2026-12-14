@@ -18,9 +18,7 @@ use tokio_tungstenite::{
 };
 use tracing::{debug, error, info, warn};
 
-/// Maximum allowed byte length of the initial unauthenticated `AUTH` JSON frame (16 KiB)
 const MAX_AUTH_FRAME_BYTES: usize = 16 * 1024;
-/// Delay applied before closing rejected authentication attempts to throttle brute-force probing
 const AUTH_FAILURE_DELAY_MS: u64 = 300;
 
 pub async fn run_ws_server(
@@ -41,7 +39,9 @@ pub async fn run_ws_server(
     info!(
         addr = %cfg.ws.listen_addr,
         scheme,
-        "External WebSocket server listening"
+        source_ips_restricted = cfg.ws.source_ips.is_some(),
+        source_ports_restricted = cfg.ws.source_ports.is_some(),
+        "External WebSocket proxy entry server listening"
     );
 
     loop {
@@ -54,11 +54,12 @@ pub async fn run_ws_server(
                             .map(|a| a.ip())
                             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
 
-                        // Layer-1 TCP firewall guard: drop unauthorized IP/port before TLS or WS upgrade
-                        if !router.is_peer_endpoint_permitted(peer_addr, local_ip) {
+                        // Optional incoming source restriction check (`ws.source_ips` / `ws.source_ports`);
+                        // when omitted in config, defaults to unrestricted.
+                        if !router.allows_ws_client_source(peer_addr, local_ip) {
                             warn!(
                                 peer = %peer_addr,
-                                "Rejected TCP connection before handshake: endpoint IP/port not whitelisted in static routes"
+                                "Rejected TCP connection before handshake: client source blocked by ws.source_ips / ws.source_ports"
                             );
                             drop(tcp_stream);
                             continue;
@@ -133,7 +134,6 @@ where
     let (mut ws_sink, mut ws_source) = ws_stream.split();
     let handshake_timeout = Duration::from_secs(router.config().ws.handshake_timeout_secs);
 
-    // Step 1: Wait for AUTH frame within handshake timeout
     let first_msg = match tokio::time::timeout(handshake_timeout, ws_source.next()).await {
         Ok(Some(Ok(msg))) => msg,
         Ok(Some(Err(e))) => return Err(e.into()),
@@ -179,15 +179,15 @@ where
         }
     };
 
-    let (version, claimed_codename, token) = match parsed_auth {
+    let (version, claimed_source_id, token) = match parsed_auth {
         ClientWsFrame::Auth {
             version,
-            codename,
+            source_id,
             token,
-        } => (version, codename, token),
+        } => (version, source_id, token),
         _ => {
             let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
-                reason: "Expected AUTH frame before session commands".to_string(),
+                reason: "Expected AUTH frame before proxy session commands".to_string(),
             })?;
             let _ = ws_sink.send(Message::Text(err_json)).await;
             let _ = ws_sink.close().await;
@@ -219,41 +219,26 @@ where
         return Ok(());
     }
 
-    let bound_codename =
-        match router.authenticate_route(peer_addr, server_local_ip, claimed_codename.as_deref()) {
-            Ok(code) => code,
-            Err(reason) => {
-                warn!(
-                    peer = %peer_addr,
-                    error = %reason,
-                    "Rejected WebSocket AUTH: static host/port/codename mismatch"
-                );
-                tokio::time::sleep(Duration::from_millis(AUTH_FAILURE_DELAY_MS)).await;
-                let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
-                    reason: reason.to_string(),
-                })?;
-                let _ = ws_sink.send(Message::Text(err_json)).await;
-                let _ = ws_sink.close().await;
-                return Ok(());
-            }
-        };
-
-    // Step 2: Register stateful duplex session and flush offline queue
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerWsFrame>();
-    let (session_id, pending_offline_count) = router.register_session(&bound_codename, tx.clone()).await;
+    let session = router
+        .register_session(
+            claimed_source_id.as_deref(),
+            peer_addr,
+            server_local_ip,
+            tx.clone(),
+        )
+        .await;
 
     let auth_ok = ServerWsFrame::AuthOk {
-        codename: bound_codename.clone(),
+        source_id: session.source_id.clone(),
         node_id: router.config().node.node_id.clone(),
         poll_interval_secs: router.config().mail.poll_interval_secs,
-        pending_offline_count,
-        destinations: router.list_destinations_for(&bound_codename),
+        routes: router.list_routes(),
     };
     ws_sink
         .send(Message::Text(serde_json::to_string(&auth_ok)?))
         .await?;
 
-    // Step 3: Spawn writer task for server -> client pushes
     let writer_handle = tokio::spawn(async move {
         while let Some(server_frame) = rx.recv().await {
             if let Ok(json_text) = serde_json::to_string(&server_frame) {
@@ -265,42 +250,55 @@ where
         let _ = ws_sink.close().await;
     });
 
-    // Step 4: Reader loop for client -> server stateful requests
     while let Some(msg_res) = ws_source.next().await {
         let msg = match msg_res {
             Ok(m) => m,
             Err(e) => {
-                debug!(codename = %bound_codename, error = %e, "WebSocket read error");
+                debug!(source_id = %session.source_id, error = %e, "WebSocket read error");
                 break;
             }
         };
 
         match msg {
             Message::Text(text) => match serde_json::from_str::<ClientWsFrame>(&text) {
-                Ok(ClientWsFrame::Send {
-                    client_req_id,
+                Ok(ClientWsFrame::ProxyOpen {
+                    stream_id,
                     dst_codename,
-                    content_type,
+                    dst_port,
                     payload_b64,
+                    eof,
                 }) => {
                     router
-                        .handle_client_send(
-                            &bound_codename,
-                            client_req_id,
-                            &dst_codename,
-                            content_type,
+                        .handle_client_proxy_open(
+                            &session,
+                            stream_id,
+                            dst_codename,
+                            dst_port,
                             payload_b64,
+                            eof,
                         )
                         .await;
                 }
-                Ok(ClientWsFrame::DeliverAck { msg_id }) => {
+                Ok(ClientWsFrame::ProxyData {
+                    stream_id,
+                    payload_b64,
+                    eof,
+                }) => {
                     router
-                        .handle_client_deliver_ack(&bound_codename, &msg_id)
+                        .handle_client_proxy_data(session.session_id, stream_id, payload_b64, eof)
+                        .await;
+                }
+                Ok(ClientWsFrame::ProxyClose {
+                    stream_id,
+                    reason: _,
+                }) => {
+                    router
+                        .handle_client_proxy_close(session.session_id, stream_id)
                         .await;
                 }
                 Ok(ClientWsFrame::Routes) => {
                     let _ = tx.send(ServerWsFrame::RoutesResp {
-                        destinations: router.list_destinations_for(&bound_codename),
+                        routes: router.list_routes(),
                     });
                 }
                 Ok(ClientWsFrame::Ping { ts_ms }) => {
@@ -323,13 +321,13 @@ where
             Message::Ping(_) | Message::Pong(_) => {}
             Message::Binary(_) | Message::Frame(_) => {
                 let _ = tx.send(ServerWsFrame::Error {
-                    reason: "EWSP/1.0 requires UTF-8 JSON text frames (encode binary payloads in payload_b64)".to_string(),
+                    reason: "EWSP requires UTF-8 JSON text frames".to_string(),
                 });
             }
         }
     }
 
-    router.unregister_session(&bound_codename, session_id).await;
+    router.unregister_session(session.session_id).await;
     drop(tx);
     let _ = writer_handle.await;
     Ok(())

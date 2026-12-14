@@ -1,33 +1,38 @@
 use serde::{Deserialize, Serialize};
 
-/// External WebSocket Protocol version (EWSP/1.0)
+/// External WebSocket Protocol version
 pub const EWSP_PROTOCOL_VERSION: u8 = 1;
 /// Internal Mail-Bus Protocol version (IMBP/2.0 — Binary MIME Attachment Container)
 pub const IMBP_PROTOCOL_VERSION: u8 = 2;
 
 // ============================================================================
-// Shared Lifecycle Status
+// Shared Lifecycle Status & Proxy Stream Direction
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DeliveryStatus {
     Queued,
-    QueuedOffline,
     Appended,
     PeerAcked,
-    Delivered,
+    Connected,
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ProxyDirection {
+    ClientToTarget,
+    TargetToClient,
+}
+
 // ============================================================================
-// Internal Mail-Bus Protocol (IMBP/2.0 — Binary Attachment + Manifest)
+// Internal Mail-Bus Protocol (IMBP/2.0 — Binary Attachment + Proxy Frames)
 // ============================================================================
 
 /// In-memory representation of a coalesced binary attachment bundle (`SM2\0`).
-/// Before ChaCha20-Poly1305 encryption, wire plaintext is:
+/// Plaintext before ChaCha20-Poly1305 encryption:
 /// `[u32 BE manifest_json_len][BundleManifest UTF-8 JSON][raw_payload_blob]`
-/// eliminating double-Base64 bloat for large image/file transfers.
 #[derive(Debug, Clone)]
 pub struct MailBundle {
     pub manifest: BundleManifest,
@@ -56,58 +61,72 @@ pub struct BundleAck {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ManifestFrame {
-    Data(DataFrameMeta),
-    Receipt(ReceiptFrame),
+    /// Opens an outbound TCP proxy connection on `dst_node` to `<dst_codename>:<dst_port>`
+    /// and optionally writes the initial request payload slice in 0-RTT slow-mail fashion.
+    ProxyOpen(ProxyOpenMeta),
+    /// Carries bidirectional TCP stream payload chunks in sequence order (`seq`).
+    ProxyData(ProxyDataMeta),
+    /// Closes an active proxy stream (`error` is `Some(...)` if rejected or reset).
+    ProxyClose(ProxyCloseFrame),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DataFrameMeta {
-    pub msg_id: String,
-    pub src_codename: String,
+pub struct ProxyOpenMeta {
+    pub stream_id: String,
+    pub src_identity: String,
     pub dst_codename: String,
-    pub frag_idx: u32,
-    pub frag_total: u32,
-    pub content_type: String,
-    /// Byte offset inside `MailBundle.raw_payload_blob`
+    pub dst_port: u16,
+    pub seq: u64,
+    pub eof: bool,
     pub payload_offset: usize,
-    /// Raw unencoded byte length inside `MailBundle.raw_payload_blob`
     pub payload_len: usize,
-    pub sent_at_ms: u64,
+    pub opened_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReceiptFrame {
-    pub msg_id: String,
-    pub src_codename: String,
-    pub dst_codename: String,
-    pub status: DeliveryStatus,
-    pub detail: String,
-    pub ts_ms: u64,
+pub struct ProxyDataMeta {
+    pub stream_id: String,
+    pub direction: ProxyDirection,
+    pub seq: u64,
+    pub eof: bool,
+    pub payload_offset: usize,
+    pub payload_len: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyCloseFrame {
+    pub stream_id: String,
+    pub direction: ProxyDirection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Outbox queue item prior to coalescing into a `MailBundle`.
 #[derive(Debug, Clone)]
 pub enum QueuedInternalFrame {
-    Data {
-        msg_id: String,
-        src_codename: String,
+    ProxyOpen {
+        stream_id: String,
+        src_identity: String,
         dst_codename: String,
-        frag_idx: u32,
-        frag_total: u32,
-        content_type: String,
+        dst_port: u16,
+        seq: u64,
+        eof: bool,
         payload: Vec<u8>,
-        sent_at_ms: u64,
+        opened_at_ms: u64,
     },
-    Receipt(ReceiptFrame),
+    ProxyData {
+        stream_id: String,
+        direction: ProxyDirection,
+        seq: u64,
+        eof: bool,
+        payload: Vec<u8>,
+    },
+    ProxyClose(ProxyCloseFrame),
 }
 
 // ============================================================================
-// External WebSocket Protocol (EWSP/1.0)
+// External WebSocket Protocol (EWSP — Sending Client <-> Entry Rust Server)
 // ============================================================================
-
-fn default_content_type() -> String {
-    "text/plain".to_string()
-}
 
 fn default_ewsp_version() -> u8 {
     EWSP_PROTOCOL_VERSION
@@ -119,20 +138,34 @@ pub enum ClientWsFrame {
     Auth {
         #[serde(default = "default_ewsp_version")]
         version: u8,
-        #[serde(default)]
-        codename: Option<String>,
+        /// Optional logical caller identifier (used only when `allowed_sources` is configured)
+        #[serde(default, alias = "codename")]
+        source_id: Option<String>,
         token: String,
     },
-    Send {
-        #[serde(default)]
-        client_req_id: Option<String>,
+    /// Opens a proxied TCP connection to `<dst_codename>:<dst_port>` via the owning exit server
+    ProxyOpen {
+        stream_id: String,
         dst_codename: String,
-        #[serde(default = "default_content_type")]
-        content_type: String,
+        dst_port: u16,
+        #[serde(default)]
         payload_b64: String,
+        #[serde(default)]
+        eof: bool,
     },
-    DeliverAck {
-        msg_id: String,
+    /// Sends subsequent TCP stream bytes on an open `stream_id`
+    ProxyData {
+        stream_id: String,
+        #[serde(default)]
+        payload_b64: String,
+        #[serde(default)]
+        eof: bool,
+    },
+    /// Closes `stream_id` from the client side
+    ProxyClose {
+        stream_id: String,
+        #[serde(default)]
+        reason: Option<String>,
     },
     Routes,
     Ping {
@@ -142,9 +175,11 @@ pub enum ClientWsFrame {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DestinationInfo {
+pub struct RouteSummary {
     pub codename: String,
     pub local: bool,
+    /// Allowed target ports on this route (`None` means unrestricted target ports)
+    pub allowed_ports: Option<Vec<u16>>,
     pub description: String,
 }
 
@@ -152,35 +187,34 @@ pub struct DestinationInfo {
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ServerWsFrame {
     AuthOk {
-        codename: String,
+        source_id: String,
         node_id: String,
         poll_interval_secs: u64,
-        pending_offline_count: usize,
-        destinations: Vec<DestinationInfo>,
+        routes: Vec<RouteSummary>,
     },
     AuthErr {
         reason: String,
     },
     Status {
-        msg_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        client_req_id: Option<String>,
+        stream_id: String,
         dst_codename: String,
+        dst_port: u16,
         status: DeliveryStatus,
         detail: String,
         ts_ms: u64,
     },
-    Deliver {
-        msg_id: String,
-        src_codename: String,
-        dst_codename: String,
-        content_type: String,
+    ProxyData {
+        stream_id: String,
         payload_b64: String,
-        sent_at_ms: u64,
-        delivered_at_ms: u64,
+        eof: bool,
+    },
+    ProxyClose {
+        stream_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     RoutesResp {
-        destinations: Vec<DestinationInfo>,
+        routes: Vec<RouteSummary>,
     },
     Pong {
         ts_ms: u64,

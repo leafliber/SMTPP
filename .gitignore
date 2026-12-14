@@ -1,7 +1,8 @@
-# Rust build artifacts, Windows standalone binaries & Docker offline bundles
+# Rust build artifacts, Windows standalone binaries, Docker bundles & local deployments
 /smtpp-server/target/
 **/target/
 /dist/
+/deploy/
 *.exe
 *.tar
 *.tar.gz

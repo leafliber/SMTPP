@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
-VERSION="${1:-v2.0.0}"
+VERSION="${1:-v2.2.0}"
 
 mkdir -p "${DIST_DIR}"
 
@@ -17,7 +17,7 @@ package_arch() {
 
   echo "==> [1/3] Building ${platform} Docker image (${image_tag})..."
   rm -rf "${stage_dir}"
-  mkdir -p "${stage_dir}/config" "${stage_dir}/certs"
+  mkdir -p "${stage_dir}/config/certs"
 
   docker buildx build \
     --platform "${platform}" \
@@ -26,7 +26,7 @@ package_arch() {
     "${ROOT_DIR}"
 
   echo "==> [2/3] Generating turnkey deployment files for ${arch}..."
-  cp "${ROOT_DIR}/config/server_a.toml" "${stage_dir}/config/server.toml"
+  cp "${ROOT_DIR}/config/server.template.toml" "${stage_dir}/config/server.toml"
   cp "${ROOT_DIR}/config/server_a.toml" "${stage_dir}/config/server_a.example.toml"
   cp "${ROOT_DIR}/config/server_b.toml" "${stage_dir}/config/server_b.example.toml"
 
@@ -37,13 +37,14 @@ services:
     container_name: smtpp-server
     restart: unless-stopped
     ports:
-      - "9001:9001"
+      - "36001:36001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - RUST_LOG=info,smtpp_server=info
       - TZ=Asia/Shanghai
     volumes:
-      - ./config/server.toml:/etc/smtpp/server.toml:ro
-      - ./certs:/etc/smtpp/certs:ro
+      - ./config:/etc/smtpp:ro
     command: ["--config", "/etc/smtpp/server.toml", "--sync-on-start"]
 EOF
 
@@ -88,11 +89,12 @@ EOF
 
 - **适用架构**：\`linux/${arch}\`
 - **镜像标签**：\`${image_tag}\`
+- **代理模式**：出站 TCP/HTTP 慢通信代理（\`[[routes]]\` 中 \`ports\` 仅限制连接的目标端口；来源限制 \`source_ips\`/\`source_ports\`/\`allowed_sources\` 独立可选，默认均不限制）
 - **内部协议**：IMBP/2.0（45 MiB 二进制文件附件 + ChaCha20-Poly1305 + 盲化标题标签）
 
 ## 快速部署步骤
 
-1. **上传并解压部署包到目标 \`${arch}\` Linux 服务器**：
+1. **上传并解压部署包到目标 \`${arch}\` 服务器**：
    \`\`\`bash
    tar -xzf ${bundle_name}.tar.gz
    cd ${bundle_name}
@@ -100,9 +102,10 @@ EOF
 
 2. **修改配置文件 \`config/server.toml\`**：
    - 设置本节点 \`node_id\`（如 \`server_a\`）与对端 \`peer_nodes\`（如 \`["server_b"]\`）
+   - 若需从容器代理访问宿主机 \`localhost\` 上开放的端口服务，取消 \`[node]\` 下 \`localhost_alias = "host.docker.internal"\` 的注释
    - 填入共享邮箱 IMAPS 地址、账号密码及两端一致的 64 位十六进制 \`psk_hex\`
-   - 配置 \`ws.auth_token\`（如需开启 \`wss://\`，将证书放入 \`certs/\` 并取消 \`tls_cert_path\`/\`tls_key_path\` 注释）
-   - 填写静态代号与客户端 IP 路由表 \`[[routes]]\`
+   - 配置 \`ws.auth_token\`（如需开启 \`wss://\`，将证书放入 \`config/certs/\` 并设置 \`tls_cert_path = "/etc/smtpp/certs/server.crt"\`）
+   - 填写静态目标路由表 \`[[routes]]\`（\`ports\` 仅限制目标端口；来源限制字段按需选配，默认不限制）
 
 3. **一键导入离线镜像并启动服务**：
    \`\`\`bash

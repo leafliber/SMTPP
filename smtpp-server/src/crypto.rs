@@ -239,21 +239,23 @@ impl CryptoEngine {
             .context("failed to parse decrypted BundleManifest JSON")?;
         let raw_payload_blob = plaintext[payload_start..].to_vec();
 
-        // Validate every DataFrameMeta offset/length against raw_payload_blob bounds
+        // Validate every ProxyOpen / ProxyData offset & length against raw_payload_blob bounds
         for frame in &manifest.frames {
-            if let ManifestFrame::Data(meta) = frame {
-                let end = meta
-                    .payload_offset
-                    .checked_add(meta.payload_len)
-                    .ok_or_else(|| anyhow!("DataFrameMeta offset overflow"))?;
-                if end > raw_payload_blob.len() {
-                    bail!(
-                        "DataFrameMeta slice [{}..{}] out of bounds for blob len {}",
-                        meta.payload_offset,
-                        end,
-                        raw_payload_blob.len()
-                    );
-                }
+            let (off, len) = match frame {
+                ManifestFrame::ProxyOpen(meta) => (meta.payload_offset, meta.payload_len),
+                ManifestFrame::ProxyData(meta) => (meta.payload_offset, meta.payload_len),
+                ManifestFrame::ProxyClose(_) => continue,
+            };
+            let end = off
+                .checked_add(len)
+                .ok_or_else(|| anyhow!("ManifestFrame payload offset overflow"))?;
+            if end > raw_payload_blob.len() {
+                bail!(
+                    "ManifestFrame slice [{}..{}] out of bounds for blob len {}",
+                    off,
+                    end,
+                    raw_payload_blob.len()
+                );
             }
         }
 

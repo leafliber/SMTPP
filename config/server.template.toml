@@ -1,5 +1,6 @@
 # =============================================================================
 # SMTPP Rust Server 完整配置模板 (保存为 server.toml 放在程序同目录即可自动加载)
+# 架构模式：无接收客户端 · 发送端客户端 -> 入口 Server -> 邮箱草稿箱(45MB附件) -> 出口 Server 直连目标服务
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -11,11 +12,15 @@
 node_id = "server_a"
 peer_nodes = ["server_b"]
 
+# 【可选 · Docker 容器部署专用】当本服务端运行在 Docker 容器内，且希望 [[routes]] 中
+# client_ip = "localhost" 自动代理访问宿主机上开放的端口服务时，取消下一行注释：
+# localhost_alias = "host.docker.internal"
+
 # -----------------------------------------------------------------------------
-# 2. 外部通信协议 (EWSP/1.0) — 客户端有状态 WebSocket 监听配置
+# 2. 外部通信协议 (EWSP/1.0) — 发送端客户端有状态 WebSocket 接入配置
 # -----------------------------------------------------------------------------
 [ws]
-listen_addr = "0.0.0.0:9001"
+listen_addr = "0.0.0.0:36001"
 auth_token = "replace-with-your-strong-ws-token"
 
 # 如需启用加密 wss:// (TLS 1.2/1.3)，取消下面两行注释并提供 PEM 格式证书与私钥
@@ -23,10 +28,12 @@ auth_token = "replace-with-your-strong-ws-token"
 # tls_cert_path = "certs/server.crt"
 # tls_key_path  = "certs/server.key"
 
-# 握手超时秒数（默认 10s）、单客户端离线队列暂存条数上限（默认 256）、单帧最大字节数（默认 128 MiB）
-handshake_timeout_secs = 10
-offline_queue_limit = 256
-max_ws_frame_bytes = 134217728
+# 【可选 · 全局接入来源限制】默认不配置（不限制客户端源 IP 与源端口，仅校验 auth_token）：
+# source_ips   = ["localhost", "10.10.1.0/24"]   # 支持 "localhost"、单 IP 或 CIDR 网段
+# source_ports = [40001, 40002]                  # 限制客户端连入的源 TCP 端口（一般无需配置）
+
+handshake_timeout_secs = 10      # 握手鉴权超时秒数（默认 10s）
+max_ws_frame_bytes = 134217728   # WebSocket 单帧大小上限（默认 128 MiB，适配 45 MiB+ 文件）
 
 # -----------------------------------------------------------------------------
 # 3. 内部通信协议 (IMBP/2.0) — 共享邮箱草稿箱与加密配置
@@ -48,7 +55,7 @@ imap_password = "your-email-app-password"
 #   Gmail (英文界面)                    : "[Gmail]/Drafts"
 drafts_folder = "Drafts"
 
-# 自建测试邮件服务器使用自签名证书时可设为 true；公网商用邮箱请保持 false
+# 自建或内网测试邮件服务器使用自签名证书时可设为 true；公网商用邮箱请保持 false
 accept_invalid_certs = false
 
 # 仅当 driver = "dir" 时生效的本地共享模拟草稿目录
@@ -65,53 +72,51 @@ psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
 
 # 单封草稿加密二进制附件大小上限（默认 45 MiB = 47,185,920 Bytes）
 max_attachment_bytes = 47185920
-# 单个超大文件自动切片阈值（默认 44 MiB = 46,137,344 Bytes，确保单分片 + 元数据可装入 45 MiB 附件）
+# 单个超大载荷自动切片阈值（默认 44 MiB = 46,137,344 Bytes）
 max_fragment_bytes = 46137344
 
-# ARQ 可靠重传与垃圾回收参数：
-#   ack_timeout_secs        : 未收到对端顺风车 ACK 时的重传等待秒数（默认 180s，即 3 个周期）
-#   max_retries             : 最大重传次数（默认 3 次）
-#   draft_ttl_secs          : 无人认领僵尸 SMTPP 草稿自动清理时间（默认 86400s = 24 小时）
-#   reassembly_timeout_secs : 超大文件分片未集齐超时回收秒数（默认 600s）
-#   dedup_window_size       : 幂等消费滑动去重窗口容量（默认 4096）
+# ARQ 可靠重传、垃圾回收与出站 TCP 代理超时参数
 ack_timeout_secs = 180
 max_retries = 3
 draft_ttl_secs = 86400
 reassembly_timeout_secs = 600
 dedup_window_size = 4096
+proxy_connect_timeout_secs = 15
+proxy_initial_wait_ms = 600
+proxy_session_idle_secs = 300
 
 # -----------------------------------------------------------------------------
-# 4. 静态目的地代号与客户端主机/端口安全路由表（两端服务端建议保持一致）
-#    - codename   : 全局唯一逻辑代号（仅限字母、数字、下划线 `_`、短横线 `-`）
-#    - owner_node : 该客户端归属哪台 Rust 服务端接入（必须等于本机 node_id 或某个 peer_nodes）
-#    - client_ip  : 允许接入该归属服务端的客户端地址：支持 IPv4/IPv6 或 "localhost"（代表服务端本机地址）
-#    - ports      : 【可选】允许访问的客户端 TCP 端口白名单（如 [51001, 51002]）；不写该字段表明不限制端口
-#    - description: 备注说明（可选）
+# 4. 静态目的地代号与出站代理目标路由表（两端服务端建议保持一致）
+#    目标字段：
+#      - codename        : 全局唯一目标代号（仅限字母、数字、`_`、`-`）
+#      - owner_node      : 负责向目标发起 TCP 代理连接的出口 Rust 服务端 node_id
+#      - client_ip       : 代理连接的目标主机地址（支持 "localhost"、IPv4/IPv6 或域名，亦可用别名 target_host）
+#      - ports           : 【仅限制连接的目标端口】允许出口服务端连接的目标 TCP 端口列表；不写该字段表明不限制目标端口
+#    独立来源限制字段（全部可选，默认都不配置 = 不限制来源）：
+#      - source_ips      : 允许发起访问该路由的入口客户端源 IP / CIDR / "localhost"
+#      - source_ports    : 允许发起访问该路由的入口客户端源 TCP 端口
+#      - allowed_sources : 允许发起访问该路由的客户端身份标识（source_id）或入口节点（node_id）
 # -----------------------------------------------------------------------------
 
 [[routes]]
-codename = "ALPHA_OPS"
+codename = "A_SERVER"
 owner_node = "server_a"
 client_ip = "localhost"
-ports = [51001, 51002]
-description = "Zone A 本机受限端口运维控制端"
+ports = [31001, 31002]         # 仅限制允许代理访问 server_a 本机的 31001 / 31002 目标端口
+# source_ips = ["localhost"]   # 来源限制单独配置；默认不写 = 不限制来源
+# allowed_sources = ["ops_cli"]
+description = "Zone A 服务器受限目标端口服务"
 
 [[routes]]
-codename = "ALPHA_SENSOR"
+codename = "B_SERVER"
+owner_node = "server_b"
+client_ip = "localhost"
+ports = [3000, 3001]           # 仅限制允许代理访问 server_b 本机的 3000 / 3001 目标端口
+description = "Zone B 服务器受限目标端口服务"
+
+[[routes]]
+codename = "A_EQ12"
 owner_node = "server_a"
 client_ip = "10.10.1.12"
-# 未配置 ports 字段 -> 不限制源端口
-description = "Zone A 图片/文件采集端"
-
-[[routes]]
-codename = "BRAVO_CORE"
-owner_node = "server_b"
-client_ip = "localhost"
-description = "Zone B 本机核心业务接收端"
-
-[[routes]]
-codename = "BRAVO_AUDIT"
-owner_node = "server_b"
-client_ip = "10.20.2.22"
-ports = [52001]
-description = "Zone B 审计归档客户端"
+# 未写 ports 字段 -> 不限制连接 10.10.1.12 的目标端口；未写 source_* -> 不限制调用来源
+description = "Zone A 内网主机目标（不限目标端口）"

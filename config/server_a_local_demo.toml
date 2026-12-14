@@ -9,8 +9,8 @@ peer_nodes = ["server_b"]
 [ws]
 listen_addr = "127.0.0.1:9001"
 auth_token = "local-dev-token-a"
+# 来源限制默认不配置（不限制源 IP / 源端口）
 handshake_timeout_secs = 10
-offline_queue_limit = 256
 
 [mail]
 driver = "dir"
@@ -25,26 +25,22 @@ max_retries = 3
 draft_ttl_secs = 86400
 
 [[routes]]
-codename = "ALPHA_OPS"
+codename = "A_SERVER"
 owner_node = "server_a"
 client_ip = "localhost"
-# ports = [51001, 51002] # 可选端口白名单，不写表明不限制端口
-description = "Local Demo Client A1"
+ports = [31001, 31002] # 仅限制连接的目标端口，不限制客户端来源端口
+description = "Local Demo Zone A Restricted Ports"
 
 [[routes]]
-codename = "ALPHA_SENSOR"
-owner_node = "server_a"
-client_ip = "localhost"
-description = "Local Demo Client A2"
-
-[[routes]]
-codename = "BRAVO_CORE"
+codename = "B_SERVER"
 owner_node = "server_b"
 client_ip = "localhost"
-description = "Local Demo Client B1"
+ports = [3000, 3001]   # 仅限制连接的目标端口，不限制客户端来源端口
+description = "Local Demo Zone B Restricted Ports"
 
 [[routes]]
-codename = "BRAVO_AUDIT"
+codename = "BRAVO_ANY"
 owner_node = "server_b"
 client_ip = "localhost"
-description = "Local Demo Client B2"
+# 未配置 ports -> 不限制目标端口；未配置 source_* -> 不限制调用来源
+description = "Local Demo Zone B Unrestricted Ports"

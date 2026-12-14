@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SMTPP v1.0 · 同图多视角叠加架构可视化台</title>
+  <title>SMTPP v2.2 · 同图多视角叠加出站代理架构台</title>
   <style>
     :root, [data-theme="dark"] {
       --background: #0b101b;
@@ -263,11 +263,11 @@
     <div class="card header-bar">
       <div>
         <div class="title-row">
-          <span class="badge-ver">SMTPP · IMBP/2.0</span>
-          <h1>Slow Mail Transport Proxy Protocol · 同图多视角叠加架构视图 (45MB 附件版)</h1>
+          <span class="badge-ver">SMTPP · IMBP/2.0 Proxy</span>
+          <h1>Slow Mail Transport Proxy Protocol · 同图多视角叠加出站代理架构视图 (45MB 附件版)</h1>
         </div>
         <p class="subtext">
-          基于单一共享邮箱草稿箱（IMAP Drafts）的跨隔离域慢通信代理协议。在同一架构拓扑图上自由叠加数据流、加密盲化、静态代号路由、慢通信状态机与协议帧解剖，点击任意组件可检视报文与源码模块。
+          无接收客户端设计：发送端客户端接入入口 Server，经共享邮箱草稿箱（&lt;=45MiB 加密附件）同步后由出口 Server 直接连接目标服务端口（ports 仅限制连接的目标端口，来源限制独立可选且默认不限制）。
         </p>
       </div>
       <div class="btn-row">
@@ -368,29 +368,29 @@
             <path d="M 112 154 C 112 22, 1028 22, 1028 154" fill="none" stroke="var(--chart-3)" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#arrow-c3)" />
             <rect x="382" y="12" width="376" height="28" rx="14" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
             <text x="570" y="30" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-3)">
-              逻辑单播寻址：ALPHA_OPS ──(dst="BRAVO_CORE")──▶ 隐藏两端真实 IP
+              逻辑出站代理：Client ──(dst="B_SERVER:3000")──▶ 出口 Server 直连目标服务
             </text>
 
             <g class="node-clickable" data-inspect="routes_table">
               <rect x="236" y="52" width="232" height="44" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
               <text x="248" y="70" font-size="12" font-weight="600" fill="var(--chart-3)">静态路由表 [[routes]] (Server A)</text>
-              <text x="248" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">10.10.1.11 ➔ ALPHA_OPS | BRAVO_* ➔ server_b</text>
+              <text x="248" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">A_SERVER ➔ localhost:[31001,31002]</text>
             </g>
 
             <g class="node-clickable" data-inspect="routes_table">
               <rect x="672" y="52" width="232" height="44" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
               <text x="684" y="70" font-size="12" font-weight="600" fill="var(--chart-3)">静态路由表 [[routes]] (Server B)</text>
-              <text x="684" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">BRAVO_CORE ➔ 10.20.2.21 (仅本地可见)</text>
+              <text x="684" y="87" font-size="12" font-family="monospace" fill="var(--foreground)">B_SERVER ➔ localhost:[3000,3001]</text>
             </g>
           </g>
 
           <!-- LAYER 2: SECURITY, PSK AEAD & BLINDED SUBJECT -->
           <g id="layer-security" class="layer-group">
             <rect x="22" y="140" width="222" height="284" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="5 4" class="anim-pulse" />
-            <text x="32" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🔒 WSS + localhost/IP + 端口白名单</text>
+            <text x="32" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🔒 WSS + Token (来源限制可选默认不限)</text>
 
             <rect x="896" y="140" width="222" height="284" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="5 4" class="anim-pulse" />
-            <text x="906" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🔒 WSS + Token + 目的 IP 投递校验</text>
+            <text x="906" y="416" font-size="12" font-weight="600" fill="var(--chart-2)">🎯 出站 TCP 直连 + 目标 ports 白名单</text>
 
             <rect x="493" y="140" width="154" height="288" rx="10" fill="none" stroke="var(--chart-2)" stroke-width="1.8" />
             <rect x="498" y="396" width="144" height="24" rx="6" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1" />
@@ -427,17 +427,17 @@
           <g id="base-nodes">
             <g class="node-clickable" data-inspect="client_alpha_ops">
               <rect id="node-alpha-ops" x="30" y="156" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
-              <text x="44" y="178" font-size="13" font-weight="700" fill="var(--foreground)">ALPHA_OPS</text>
-              <text x="44" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.10.1.11</text>
-              <text x="44" y="214" font-size="12" fill="var(--muted-foreground)">Python 有状态客户端 A1</text>
-              <text x="44" y="230" font-size="12" font-family="monospace" fill="var(--chart-1)">SEND ➔ BRAVO_CORE</text>
+              <text x="44" y="178" font-size="13" font-weight="700" fill="var(--foreground)">发送客户端 (-L 隧道)</text>
+              <text x="44" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">-L 13000:B_SERVER:3000</text>
+              <text x="44" y="214" font-size="12" fill="var(--muted-foreground)">Python 发送端代理 CLI</text>
+              <text x="44" y="230" font-size="12" font-family="monospace" fill="var(--chart-1)">PROXY_OPEN ➔ :3000</text>
             </g>
 
             <g class="node-clickable" data-inspect="client_alpha_sensor">
               <rect id="node-alpha-sensor" x="30" y="294" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
-              <text x="44" y="316" font-size="13" font-weight="700" fill="var(--foreground)">ALPHA_SENSOR</text>
-              <text x="44" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.10.1.12</text>
-              <text x="44" y="352" font-size="12" fill="var(--muted-foreground)">图片/大文件发送端 A2</text>
+              <text x="44" y="316" font-size="13" font-weight="700" fill="var(--foreground)">发送客户端 (HTTP/TCP)</text>
+              <text x="44" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">默认不限源 IP / 源端口</text>
+              <text x="44" y="352" font-size="12" fill="var(--muted-foreground)">大文件/请求发送端 SDK</text>
               <text x="44" y="368" font-size="12" font-family="monospace" fill="var(--chart-1)">&lt;=45MiB MIME 附件直传</text>
             </g>
 
@@ -481,23 +481,23 @@
               <rect x="704" y="296" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
               <text x="790" y="317" text-anchor="middle" font-size="12" fill="var(--foreground)">3. 分片重组 &amp; 滑动去重</text>
               <rect x="704" y="336" width="172" height="34" rx="6" fill="var(--background)" stroke="var(--card-border)" />
-              <text x="790" y="357" text-anchor="middle" font-size="12" fill="var(--foreground)">4. WS 推送 &amp; 离线暂存队列</text>
+              <text x="790" y="357" text-anchor="middle" font-size="12" fill="var(--foreground)">4. 目标 ports 校验 &amp; TCP 代理</text>
             </g>
 
             <g class="node-clickable" data-inspect="client_bravo_core">
               <rect id="node-bravo-core" x="944" y="156" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
-              <text x="958" y="178" font-size="13" font-weight="700" fill="var(--foreground)">BRAVO_CORE</text>
-              <text x="958" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.20.2.21</text>
-              <text x="958" y="214" font-size="12" fill="var(--muted-foreground)">Python 核心接收端 B1</text>
-              <text x="958" y="230" font-size="12" font-family="monospace" fill="var(--success)">● ONLINE · 自动 ACK</text>
+              <text x="958" y="178" font-size="13" font-weight="700" fill="var(--foreground)">B_SERVER (目标服务)</text>
+              <text x="958" y="196" font-size="12" font-family="monospace" fill="var(--muted-foreground)">target: localhost</text>
+              <text x="958" y="214" font-size="12" fill="var(--muted-foreground)">ports = [3000, 3001]</text>
+              <text x="958" y="230" font-size="12" font-family="monospace" fill="var(--success)">● 无需部署接收客户端</text>
             </g>
 
             <g class="node-clickable" data-inspect="client_bravo_audit">
               <rect id="node-bravo-audit" x="944" y="294" width="166" height="84" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.8" />
-              <text x="958" y="316" font-size="13" font-weight="700" fill="var(--foreground)">BRAVO_AUDIT</text>
-              <text x="958" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">IP: 10.20.2.22</text>
-              <text x="958" y="352" font-size="12" fill="var(--muted-foreground)">审计归档客户端 B2</text>
-              <text id="svg-audit-status" x="958" y="368" font-size="12" font-family="monospace" fill="var(--success)">● ONLINE · 实时投递</text>
+              <text x="958" y="316" font-size="13" font-weight="700" fill="var(--foreground)">BRAVO_CORE (目标服务)</text>
+              <text x="958" y="334" font-size="12" font-family="monospace" fill="var(--muted-foreground)">target: 10.20.2.21</text>
+              <text x="958" y="352" font-size="12" fill="var(--muted-foreground)">未配 ports = 不限目标端口</text>
+              <text id="svg-audit-status" x="958" y="368" font-size="12" font-family="monospace" fill="var(--success)">● 出口 Server 直连目标</text>
             </g>
           </g>
 
@@ -512,8 +512,8 @@
               <text x="570" y="304" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">IMBP/2: MIME 附件 SM2\0 (&lt;=45M)</text>
             </g>
             <g class="node-clickable" data-inspect="ewsp_wire">
-              <rect x="892" y="252" width="72" height="30" rx="6" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.4" />
-              <text x="928" y="271" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">EWSP/1.0</text>
+              <rect x="890" y="252" width="76" height="30" rx="6" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.4" />
+              <text x="928" y="271" text-anchor="middle" font-size="12" font-family="monospace" font-weight="600" fill="var(--chart-5)">Raw TCP</text>
             </g>
           </g>
 
@@ -726,34 +726,35 @@ if constant_time_eq(claimed_tag, expected):
     fetch_body_and_aead_decrypt(aad = subject_token)`
         },
         routes_table: {
-          title: "手动静态目的地代号与主机/端口白名单路由表",
+          title: "静态目标路由表：目标 ports 限制与独立可选来源限制",
           file: "config.rs / server.template.toml",
-          desc: "两端 Rust 服务端各自加载静态 [[routes]] 配置表。支持指定具体 IP 或 \"localhost\"（本机地址），并支持可选 ports 端口白名单与 TCP 握手前一级预拦截。",
+          desc: "[[routes]] 中 ports 只限制出口服务端连接的目标端口（不写则不限制目标端口）；来源限制单独通过 source_ips、source_ports、allowed_sources 配置，默认都不配置（不限制来源）。",
           points: [
-            "支持 localhost 与端口白名单：client_ip 可填具体 IP 或 \"localhost\"；配置 ports = [51001, 51002] 后仅允许列出的端口访问（不写该字段表明不限制端口）。",
-            "TCP 握手前零延迟防火墙：未命中本地路由 IP/端口白名单的连接在进入 TLS/WebSocket 握手前即被直接丢弃。",
-            "拓扑完全隔离：ROUTES 查询响应与跨网 MailBundle 中仅含逻辑代号（如 BRAVO_CORE），绝不包含对端内网 IP 与端口。"
+            "目标端口精准控制：ports = [3000, 3001] 仅允许出口 Server 连接目标主机的 3000/3001 端口，绝不限制客户端的随机临时源端口。",
+            "来源限制独立选配：可在 [ws] 或 [[routes]] 中单独配置 source_ips / source_ports / allowed_sources；不配置默认均不限制。",
+            "Docker 宿主机直连：配置 [node] localhost_alias = \"host.docker.internal\" 后，容器内 client_ip = \"localhost\" 自动透明代理至宿主机服务。"
           ],
           pktTitle: "静态路由表配置片段 (TOML)",
           raw: `[[routes]]
-codename    = "ALPHA_OPS"
-owner_node  = "server_a"
-client_ip   = "localhost"
-ports       = [51001, 51002]   # 仅允许列出的端口访问；不写该字段则不限制
-description = "Zone A 本机运维控制终端"
+codename   = "B_SERVER"
+owner_node = "server_b"
+client_ip  = "localhost"
+ports      = [3000, 3001]     # 仅限制连接的目标端口；不写表明不限制目标端口
+# source_ips = ["localhost"]  # 来源限制单独列字段；默认不写 = 不限制来源
+# allowed_sources = ["ops"]
+description = "Zone B 受限目标端口服务"
 
 [[routes]]
-codename    = "BRAVO_CORE"
-owner_node  = "server_b"
-client_ip   = "10.20.2.21"     # 未写 ports 字段 -> 不限制客户端端口
-description = "Zone B 核心业务节点"`,
-          dec: `// 客户端调用 ROUTES 时收到的脱敏视图（无任何 IP 字段）：
+codename   = "A_EQ12"
+owner_node = "server_a"
+client_ip  = "10.10.1.12"     # 未写 ports -> 不限目标端口；未写 source_* -> 不限来源`,
+          dec: `// 客户端调用 ROUTES 时收到的脱敏视图（仅含允许的目标端口，隐藏目标真实 IP）：
 {
   "type": "ROUTES_RESP",
-  "destinations": [
-    { "codename": "ALPHA_SENSOR", "local": true,  "description": "Zone A 数据采集客户端" },
-    { "codename": "BRAVO_CORE",   "local": false, "description": "Zone B 核心业务节点" },
-    { "codename": "BRAVO_AUDIT",  "local": false, "description": "Zone B 审计归档节点" }
+  "routes": [
+    { "codename": "A_SERVER", "local": true,  "allowed_ports": [31001, 31002], "description": "Zone A 受限端口" },
+    { "codename": "B_SERVER", "local": false, "allowed_ports": [3000, 3001],   "description": "Zone B 受限端口" },
+    { "codename": "A_EQ12",   "local": true,  "allowed_ports": null,           "description": "Zone A 不限端口" }
   ]
 }`
         },
