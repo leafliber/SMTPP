@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Cross-Compile Single-File Windows 10 x64 Server Executable (smtpp-server.exe)
+# Uses Windows native SChannel (secur32/crypt32) + pure-Rust ring; ZERO OpenSSL
+# or VC++ Redistributable DLLs required on target Windows 10 x64 machines.
+# =============================================================================
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS builder
+
+WORKDIR /build
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        gcc-mingw-w64-x86-64 \
+        binutils-mingw-w64-x86-64 \
+        ca-certificates && \
+    rustup target add x86_64-pc-windows-gnu && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+    CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+    AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+
+# Cache crate dependencies
+COPY smtpp-server/Cargo.toml ./Cargo.toml
+RUN mkdir -p src && \
+    echo "fn main() {}" > src/main.rs && \
+    cargo build --release --target x86_64-pc-windows-gnu && \
+    rm -rf src
+
+# Build actual single-file release executable
+COPY smtpp-server/src ./src
+RUN set -eux; \
+    touch src/main.rs; \
+    cargo build --release --target x86_64-pc-windows-gnu; \
+    mkdir -p /out; \
+    cp target/x86_64-pc-windows-gnu/release/smtpp-server.exe /out/smtpp-server-windows-x64.exe; \
+    x86_64-w64-mingw32-objdump -f -p /out/smtpp-server-windows-x64.exe > /out/pe_inspect.txt; \
+    grep -iE "architecture:|Magic|Subsystem|MajorOperatingSystemVersion|DLL Name:" /out/pe_inspect.txt > /out/windows_pe_report.txt
+
+FROM scratch AS artifact
+COPY --from=builder /out/smtpp-server-windows-x64.exe /smtpp-server-windows-x64.exe
+COPY --from=builder /out/windows_pe_report.txt /windows_pe_report.txt

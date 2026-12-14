@@ -33,9 +33,11 @@ SMTPP/
 │   ├── smtpp_client.py              # 客户端异步 SDK + interactive / send / listen 命令行工具
 │   └── demo_multi_client.py         # 4 客户端跨服务端多发多收合并传输演示脚本
 ├── Dockerfile                       # 多架构 (linux/arm64 & linux/amd64) 原生交叉编译镜像构建文件
+├── Dockerfile.windows               # Windows 10 x64 零外部 DLL 依赖单文件交叉编译文件
 ├── docker-compose.yml               # Docker Compose 部署编排模板
 ├── scripts/
-│   └── package_docker.sh            # 一键生成 arm64 / amd64 离线 Docker 部署包脚本
+│   ├── package_docker.sh            # 一键生成 arm64 / amd64 离线 Docker 部署包脚本
+│   └── build_windows_x64.sh         # 一键交叉编译 Windows 10 x64 单文件 smtpp-server.exe 脚本
 └── tests/
     └── test_protocol_e2e.py         # 密码学互通性与端到端有状态多客户端联调自动化测试
 ```
@@ -108,6 +110,22 @@ docker compose up -d --build
 ```
 
 生成的 `dist/smtpp-server-docker-arm64.tar.gz` 与 `dist/smtpp-server-docker-amd64.tar.gz` 内置离线镜像、配置模板、`docker-compose.yml` 与一键部署脚本 `deploy.sh`，拷贝至无外网或无编译环境的目标服务器解压后执行 `./deploy.sh up` 即可启动。
+
+#### 方式 D：Windows 10 x64 单文件独立运行版（零外部 DLL 依赖）
+
+```bash
+# 一键交叉编译生成 dist/smtpp-server-windows-x64.exe：
+./scripts/build_windows_x64.sh
+```
+
+在 Windows 10 x64 机器上仅需拷贝单个 `smtpp-server-windows-x64.exe` 文件（直接调用系统原生 SChannel TLS 与 Winsock2，无需安装 OpenSSL 或 VC++ 运行库）：
+```powershell
+# 首次运行（或执行 --init-config server.toml）会自动在同目录释放 server.toml 配置模板
+.\smtpp-server-windows-x64.exe --init-config server.toml
+
+# 编辑 server.toml 后直接启动服务端
+.\smtpp-server-windows-x64.exe --config server.toml --sync-on-start
+```
 
 ### 3. 使用 Python 客户端收发消息
 

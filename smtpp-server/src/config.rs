@@ -11,6 +11,65 @@ pub const DEFAULT_MAX_FRAGMENT_BYTES: usize = 44 * 1024 * 1024;
 /// Default WebSocket max frame/message size: 128 MiB (supports Base64-encoded 45 MiB+ files)
 pub const DEFAULT_MAX_WS_FRAME_BYTES: usize = 128 * 1024 * 1024;
 
+/// Embedded default TOML template so a single standalone binary (`smtpp-server.exe`)
+/// can initialize `server.toml` out-of-the-box without requiring external template files.
+pub const EMBEDDED_CONFIG_TEMPLATE: &str = r#"# =============================================================================
+# SMTPP Rust Server Configuration (IMBP/2.0 45MB Attachment + EWSP/1.0 WS/WSS)
+# =============================================================================
+
+[node]
+node_id = "server_a"
+peer_nodes = ["server_b"]
+
+[ws]
+listen_addr = "0.0.0.0:9001"
+auth_token = "change-this-ws-secret-token"
+# Optional TLS PEM files to enable wss://
+# tls_cert_path = "certs/server.crt"
+# tls_key_path  = "certs/server.key"
+handshake_timeout_secs = 10
+offline_queue_limit = 256
+
+[mail]
+driver = "imap"
+imap_host = "imap.example.com"
+imap_port = 993
+imap_user = "shared-dead-drop@example.com"
+imap_password = "your-email-app-password"
+drafts_folder = "Drafts"
+accept_invalid_certs = false
+
+# Default Drafts polling & coalesced flush interval: 60s (+ 0..5s random jitter)
+poll_interval_secs = 60
+poll_jitter_secs = 5
+
+# 64-hex-char (256-bit) master Pre-Shared Key (MUST match across all peer servers)
+psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
+
+# Default binary file attachment limit: 45 MiB (47,185,920 bytes)
+max_attachment_bytes = 47185920
+max_fragment_bytes = 46137344
+ack_timeout_secs = 180
+max_retries = 3
+draft_ttl_secs = 86400
+
+# =============================================================================
+# Static Destination Codename <-> Client IP Routing Table
+# =============================================================================
+
+[[routes]]
+codename = "ALPHA_OPS"
+owner_node = "server_a"
+client_ip = "127.0.0.1"
+description = "Zone A Local Operations Client"
+
+[[routes]]
+codename = "BRAVO_CORE"
+owner_node = "server_b"
+client_ip = "10.20.2.21"
+description = "Zone B Remote Core Client"
+"#;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
     pub node: NodeConfig,

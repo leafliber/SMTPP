@@ -6,31 +6,58 @@ mod router;
 mod storage;
 mod ws_server;
 
-use crate::config::ServerConfig;
+use crate::config::{ServerConfig, EMBEDDED_CONFIG_TEMPLATE};
 use crate::crypto::CryptoEngine;
 use crate::mail_worker::MailSyncWorker;
 use crate::router::RouterCore;
 use crate::storage::build_storage;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::watch;
-use tracing::info;
+use tracing::{info, warn};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "smtpp-server",
-    about = "Slow Mail Transport Proxy Protocol (SMTPP) Rust Server"
+    about = "Slow Mail Transport Proxy Protocol (SMTPP) Standalone Rust Server"
 )]
 struct Cli {
-    /// Path to the TOML server configuration file
-    #[arg(short, long, default_value = "config/server_a.toml")]
-    config: PathBuf,
+    /// Path to TOML config file (searches ./server.toml then ./config/server_a.toml if omitted)
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+
+    /// Write an annotated template configuration file to the given path and exit
+    #[arg(long)]
+    init_config: Option<PathBuf>,
 
     /// Perform an immediate initial Drafts sync on startup before entering the 60s timer loop
     #[arg(long, default_value_t = false)]
     sync_on_start: bool,
+}
+
+fn resolve_or_bootstrap_config(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    if let Some(p) = explicit {
+        return Ok(Some(p));
+    }
+    let local_cfg = PathBuf::from("server.toml");
+    if local_cfg.exists() {
+        return Ok(Some(local_cfg));
+    }
+    let repo_cfg = PathBuf::from("config/server_a.toml");
+    if repo_cfg.exists() {
+        return Ok(Some(repo_cfg));
+    }
+
+    std::fs::write(&local_cfg, EMBEDDED_CONFIG_TEMPLATE)
+        .context("failed to write bootstrap server.toml")?;
+    warn!(
+        path = %local_cfg.display(),
+        "No configuration file found; generated template 'server.toml' in current directory. \
+         Please edit IMAP credentials, psk_hex, and [[routes]] in 'server.toml', then start smtpp-server again."
+    );
+    Ok(None)
 }
 
 #[tokio::main]
@@ -46,7 +73,19 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let cfg = ServerConfig::load_from_file(&cli.config)?;
+
+    if let Some(target_path) = cli.init_config {
+        std::fs::write(&target_path, EMBEDDED_CONFIG_TEMPLATE)
+            .with_context(|| format!("failed to write config template to {}", target_path.display()))?;
+        info!(path = %target_path.display(), "Generated SMTPP configuration template");
+        return Ok(());
+    }
+
+    let Some(cfg_path) = resolve_or_bootstrap_config(cli.config)? else {
+        return Ok(());
+    };
+
+    let cfg = ServerConfig::load_from_file(&cfg_path)?;
     let master_psk = cfg.decode_psk()?;
 
     info!(
