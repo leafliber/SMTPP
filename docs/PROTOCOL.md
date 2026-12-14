@@ -55,15 +55,19 @@
 | :--- | :--- | :--- | :--- |
 | `codename` | `String` | 是 | 全局唯一的目的地/端点代号（如 `ALPHA_OPS`、`BRAVO_CORE`），仅允许 `[A-Za-z0-9_-]` |
 | `owner_node` | `String` | 是 | 该代号归属的 Rust 服务端节点 ID（如 `server_a`、`server_b`） |
-| `client_ip` | `IpAddr` | 是 | 允许绑定该代号的客户端源 IP 地址（在归属服务端侧执行严格套接字源 IP 校验） |
+| `client_ip` | `IpAddr \| "localhost"` | 是 | 允许绑定该代号的客户端源地址：支持具体 IPv4/IPv6，或填写 `"localhost"` 代表服务端本机地址（匹配环回接口及本机网卡地址） |
+| `ports` | `Vec<u16>` | 否 | 允许访问该路由的客户端 TCP 端口白名单（如 `[51001, 51002]`）；**不写该字段表明不限制端口** |
 | `description` | `String` | 否 | 人类可读备注信息 |
 
-### 3.2 路由匹配与安全校验规则
+### 3.2 路由匹配与多层安全校验规则
 
-1. **接入侧源身份绑定**：当客户端连入某台 Rust 服务端（设本节点为 `local_node`）并声明代号 `C` 时：
-   - 路由表中必须存在 `codename == C`；
-   - 必须满足 `route.owner_node == local_node`（禁止跨侧冒用对端代号）；
-   - 客户端 TCP/TLS 连接的真实 `peer_ip` 必须等于 `route.client_ip`（若客户端在握手中未显式填写 `codename`，且当前 `peer_ip` 在本节点归属路由中唯一匹配某一代号，服务端可自动完成 IP → 代号绑定）。
+1. **TCP 握手前一级防火墙预拦截**：
+   - 在 TCP `accept` 阶段（尚未进入 TLS 或 WebSocket 升级前），立即核对 `(peer_ip, peer_port)` 是否至少满足本节点某一条本地路由的 `client_ip` 与 `ports` 白名单；若不匹配任何本地路由，立即在 `0ms` 内直接断开裸 TCP 连接，阻断端口扫描与未授权探测。
+2. **接入侧源身份与端口强绑定**：当客户端连入某台 Rust 服务端（设本节点为 `local_node`）并声明代号 `C` 时：
+   - 路由表中必须存在 `codename == C` 且 `route.owner_node == local_node`（禁止跨侧冒用对端代号）；
+   - 客户端真实 `peer_ip` 必须匹配 `route.client_ip`（若配置为 `"localhost"`，则仅允许本机环回 `127.0.0.0/8`、`::1` 或服务端自身网卡地址）；
+   - 若该路由配置了 `ports` 字段，则客户端连接端口 `peer_port` **必须位于 `ports` 列表中**；未配置 `ports` 字段则不限制源端口；
+   - 鉴权帧大小限制在 `16 KiB` 以内，且鉴权失败时强制施加防爆破延迟。
 2. **发送侧目的寻址**：当已鉴权客户端 `S` 发送消息至目的代号 `D` 时：
    - 服务端查询静态路由表中的 `D`，若不存在则立即返回 `STATUS(FAILED, "Unknown destination codename")`；
    - 若 `D.owner_node == local_node`，走本地内存直投/本地离线队列；

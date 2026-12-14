@@ -41,14 +41,17 @@ reassembly_timeout_secs = 600
 dedup_window_size = 4096
 
 # =============================================================================
-# 手动指定的静态目的地代号与 IP 地址路由表（两端服务端保持一致）
+# 手动指定的静态目的地代号与主机/端口路由表（两端服务端保持一致）
+#   - client_ip : 支持具体 IPv4/IPv6 或 "localhost"（代表服务端本机地址）
+#   - ports     : 可选端口白名单（如 ports = [51001, 51002]）；不写该字段表明不限制端口
 # =============================================================================
 
 [[routes]]
 codename = "ALPHA_OPS"
 owner_node = "server_a"
-client_ip = "10.10.1.11"
-description = "Zone A 运维控制终端"
+client_ip = "localhost"
+# ports = [51001, 51002]
+description = "Zone A 本机运维控制终端"
 
 [[routes]]
 codename = "ALPHA_SENSOR"

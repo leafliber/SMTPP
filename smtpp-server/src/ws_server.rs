@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use std::io::BufReader;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -17,6 +17,11 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 use tracing::{debug, error, info, warn};
+
+/// Maximum allowed byte length of the initial unauthenticated `AUTH` JSON frame (16 KiB)
+const MAX_AUTH_FRAME_BYTES: usize = 16 * 1024;
+/// Delay applied before closing rejected authentication attempts to throttle brute-force probing
+const AUTH_FAILURE_DELAY_MS: u64 = 300;
 
 pub async fn run_ws_server(
     router: Arc<RouterCore>,
@@ -44,7 +49,22 @@ pub async fn run_ws_server(
             accept_res = listener.accept() => {
                 match accept_res {
                     Ok((tcp_stream, peer_addr)) => {
-                        let peer_ip = peer_addr.ip();
+                        let local_ip = tcp_stream
+                            .local_addr()
+                            .map(|a| a.ip())
+                            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+
+                        // Layer-1 TCP firewall guard: drop unauthorized IP/port before TLS or WS upgrade
+                        if !router.is_peer_endpoint_permitted(peer_addr, local_ip) {
+                            warn!(
+                                peer = %peer_addr,
+                                "Rejected TCP connection before handshake: endpoint IP/port not whitelisted in static routes"
+                            );
+                            drop(tcp_stream);
+                            continue;
+                        }
+
+                        let _ = tcp_stream.set_nodelay(true);
                         let router_clone = Arc::clone(&router);
                         let tls_clone = tls_acceptor.clone();
                         let max_ws_bytes = router.config().ws.max_ws_frame_bytes;
@@ -62,7 +82,7 @@ pub async fn run_ws_server(
                                     )
                                     .await
                                     {
-                                        Ok(ws) => handle_ws_connection(ws, peer_ip, router_clone).await,
+                                        Ok(ws) => handle_ws_connection(ws, peer_addr, local_ip, router_clone).await,
                                         Err(e) => Err(e.into()),
                                     },
                                     Err(e) => Err(e.into()),
@@ -74,13 +94,13 @@ pub async fn run_ws_server(
                                 )
                                 .await
                                 {
-                                    Ok(ws) => handle_ws_connection(ws, peer_ip, router_clone).await,
+                                    Ok(ws) => handle_ws_connection(ws, peer_addr, local_ip, router_clone).await,
                                     Err(e) => Err(e.into()),
                                 }
                             };
 
                             if let Err(e) = res {
-                                debug!(peer_ip = %peer_ip, error = %e, "WebSocket connection closed with error");
+                                debug!(peer = %peer_addr, error = %e, "WebSocket connection closed with error");
                             }
                         });
                     }
@@ -103,7 +123,8 @@ pub async fn run_ws_server(
 
 async fn handle_ws_connection<S>(
     ws_stream: WebSocketStream<S>,
-    peer_ip: IpAddr,
+    peer_addr: SocketAddr,
+    server_local_ip: IpAddr,
     router: Arc<RouterCore>,
 ) -> Result<()>
 where
@@ -128,7 +149,14 @@ where
     };
 
     let auth_text = match first_msg {
-        Message::Text(t) => t,
+        Message::Text(t) => {
+            if t.len() > MAX_AUTH_FRAME_BYTES {
+                warn!(peer = %peer_addr, len = t.len(), "Rejected oversized unauthenticated AUTH frame");
+                let _ = ws_sink.close().await;
+                return Ok(());
+            }
+            t
+        }
         _ => {
             let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
                 reason: "First WebSocket frame must be JSON AUTH".to_string(),
@@ -181,7 +209,8 @@ where
 
     let expected_token = router.config().ws.auth_token.as_bytes();
     if !constant_time_eq(token.as_bytes(), expected_token) {
-        warn!(peer_ip = %peer_ip, "Rejected WebSocket AUTH: invalid token");
+        warn!(peer = %peer_addr, "Rejected WebSocket AUTH: invalid token");
+        tokio::time::sleep(Duration::from_millis(AUTH_FAILURE_DELAY_MS)).await;
         let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
             reason: "Invalid authentication token".to_string(),
         })?;
@@ -190,18 +219,24 @@ where
         return Ok(());
     }
 
-    let bound_codename = match router.authenticate_route(peer_ip, claimed_codename.as_deref()) {
-        Ok(code) => code,
-        Err(reason) => {
-            warn!(peer_ip = %peer_ip, error = %reason, "Rejected WebSocket AUTH: static IP/codename mismatch");
-            let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
-                reason: reason.to_string(),
-            })?;
-            let _ = ws_sink.send(Message::Text(err_json)).await;
-            let _ = ws_sink.close().await;
-            return Ok(());
-        }
-    };
+    let bound_codename =
+        match router.authenticate_route(peer_addr, server_local_ip, claimed_codename.as_deref()) {
+            Ok(code) => code,
+            Err(reason) => {
+                warn!(
+                    peer = %peer_addr,
+                    error = %reason,
+                    "Rejected WebSocket AUTH: static host/port/codename mismatch"
+                );
+                tokio::time::sleep(Duration::from_millis(AUTH_FAILURE_DELAY_MS)).await;
+                let err_json = serde_json::to_string(&ServerWsFrame::AuthErr {
+                    reason: reason.to_string(),
+                })?;
+                let _ = ws_sink.send(Message::Text(err_json)).await;
+                let _ = ws_sink.close().await;
+                return Ok(());
+            }
+        };
 
     // Step 2: Register stateful duplex session and flush offline queue
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerWsFrame>();

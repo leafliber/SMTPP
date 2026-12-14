@@ -81,33 +81,37 @@ reassembly_timeout_secs = 600
 dedup_window_size = 4096
 
 # -----------------------------------------------------------------------------
-# 4. 静态目的地代号与客户端 IP 路由表（两端服务端建议保持一致）
+# 4. 静态目的地代号与客户端主机/端口安全路由表（两端服务端建议保持一致）
 #    - codename   : 全局唯一逻辑代号（仅限字母、数字、下划线 `_`、短横线 `-`）
 #    - owner_node : 该客户端归属哪台 Rust 服务端接入（必须等于本机 node_id 或某个 peer_nodes）
-#    - client_ip  : 允许以该代号接入其归属服务端的客户端源 IP（归属侧强校验，对端不可见）
+#    - client_ip  : 允许接入该归属服务端的客户端地址：支持 IPv4/IPv6 或 "localhost"（代表服务端本机地址）
+#    - ports      : 【可选】允许访问的客户端 TCP 端口白名单（如 [51001, 51002]）；不写该字段表明不限制端口
 #    - description: 备注说明（可选）
 # -----------------------------------------------------------------------------
 
 [[routes]]
 codename = "ALPHA_OPS"
 owner_node = "server_a"
-client_ip = "10.10.1.11"
-description = "Zone A 运维控制客户端"
+client_ip = "localhost"
+ports = [51001, 51002]
+description = "Zone A 本机受限端口运维控制端"
 
 [[routes]]
 codename = "ALPHA_SENSOR"
 owner_node = "server_a"
 client_ip = "10.10.1.12"
+# 未配置 ports 字段 -> 不限制源端口
 description = "Zone A 图片/文件采集端"
 
 [[routes]]
 codename = "BRAVO_CORE"
 owner_node = "server_b"
-client_ip = "10.20.2.21"
-description = "Zone B 核心业务接收端"
+client_ip = "localhost"
+description = "Zone B 本机核心业务接收端"
 
 [[routes]]
 codename = "BRAVO_AUDIT"
 owner_node = "server_b"
 client_ip = "10.20.2.22"
+ports = [52001]
 description = "Zone B 审计归档客户端"

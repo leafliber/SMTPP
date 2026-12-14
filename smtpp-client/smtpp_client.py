@@ -22,6 +22,7 @@ import json
 import logging
 import mimetypes
 import os
+import socket
 import ssl
 import struct
 import sys
@@ -51,6 +52,28 @@ def _fast_xor_mask(data: bytes, mask4: bytes) -> bytes:
         return b""
     full_mask = (mask4 * ((n // 4) + 1))[:n]
     return (int.from_bytes(data, "big") ^ int.from_bytes(full_mask, "big")).to_bytes(n, "big")
+
+
+async def _connect_bound_socket(
+    host: str, port: int, local_port: int, timeout: float
+) -> socket.socket:
+    """Creates a TCP socket bound to `local_port` (with SO_REUSEADDR) and connects to `(host, port)`."""
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    last_err: Optional[Exception] = None
+    for family, socktype, proto, _, sockaddr in infos:
+        sock = socket.socket(family, socktype, proto)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setblocking(False)
+            bind_addr = ("::", local_port, 0, 0) if family == socket.AF_INET6 else ("0.0.0.0", local_port)
+            sock.bind(bind_addr)
+            await asyncio.wait_for(loop.sock_connect(sock, sockaddr), timeout=timeout)
+            return sock
+        except Exception as exc:
+            last_err = exc
+            sock.close()
+    raise last_err or OSError(f"Failed to connect to {host}:{port} from local port {local_port}")
 
 STAGE_ORDER: Dict[str, int] = {
     "QUEUED": 1,
@@ -96,6 +119,7 @@ class StdlibAsyncWebSocket:
         url: str,
         ssl_context: Optional[ssl.SSLContext] = None,
         connect_timeout: float = 10.0,
+        local_port: Optional[int] = None,
     ) -> "StdlibAsyncWebSocket":
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("ws", "wss"):
@@ -111,15 +135,26 @@ class StdlibAsyncWebSocket:
         if parsed.scheme == "wss":
             use_ssl = ssl_context or ssl.create_default_context()
 
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(
-                host=host,
-                port=port,
-                ssl=use_ssl,
-                server_hostname=host if use_ssl else None,
-            ),
-            timeout=connect_timeout,
-        )
+        if local_port is not None:
+            sock = await _connect_bound_socket(host, port, local_port, connect_timeout)
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    sock=sock,
+                    ssl=use_ssl,
+                    server_hostname=host if use_ssl else None,
+                ),
+                timeout=connect_timeout,
+            )
+        else:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    host=host,
+                    port=port,
+                    ssl=use_ssl,
+                    server_hostname=host if use_ssl else None,
+                ),
+                timeout=connect_timeout,
+            )
 
         raw_key = base64.b64encode(os.urandom(16)).decode("ascii")
         host_hdr = f"{host}:{port}" if parsed.port else host
@@ -267,15 +302,18 @@ class _TransportAdapter:
         url: str,
         ssl_context: Optional[ssl.SSLContext] = None,
         force_stdlib: bool = False,
+        local_port: Optional[int] = None,
     ) -> "_TransportAdapter":
-        if HAS_WEBSOCKETS_LIB and not force_stdlib:
+        if HAS_WEBSOCKETS_LIB and not force_stdlib and local_port is None:
             kwargs: Dict[str, Any] = {"max_size": MAX_WS_FRAME_BYTES}
             if url.startswith("wss://"):
                 kwargs["ssl"] = ssl_context or ssl.create_default_context()
             ws = await websockets.connect(url, **kwargs)
             return cls(ws, is_stdlib=False)
 
-        ws_std = await StdlibAsyncWebSocket.connect(url, ssl_context=ssl_context)
+        ws_std = await StdlibAsyncWebSocket.connect(
+            url, ssl_context=ssl_context, local_port=local_port
+        )
         return cls(ws_std, is_stdlib=True)
 
     async def send_json(self, obj: Dict[str, Any]) -> None:
@@ -403,6 +441,7 @@ class SmtppClient:
         on_message: Optional[MessageCallback] = None,
         on_status: Optional[StatusCallback] = None,
         force_stdlib_ws: bool = False,
+        local_port: Optional[int] = None,
     ) -> None:
         self.url = url
         self.token = token
@@ -413,6 +452,7 @@ class SmtppClient:
         self.on_message = on_message
         self.on_status = on_status
         self.force_stdlib_ws = force_stdlib_ws
+        self.local_port = local_port
 
         self.bound_codename: Optional[str] = None
         self.node_id: Optional[str] = None
@@ -512,6 +552,7 @@ class SmtppClient:
             self.url,
             ssl_context=self.ssl_context,
             force_stdlib=self.force_stdlib_ws,
+            local_port=self.local_port,
         )
         auth_frame: Dict[str, Any] = {
             "type": "AUTH",
@@ -714,6 +755,7 @@ async def _run_interactive_cli(args: argparse.Namespace) -> None:
         ssl_context=ssl_ctx,
         on_message=_print_inbound,
         on_status=_print_status,
+        local_port=args.local_port,
     )
     await client.start()
 
@@ -780,6 +822,7 @@ async def _run_send_cli(args: argparse.Namespace) -> None:
         ssl_context=ssl_ctx,
         auto_reconnect=False,
         on_status=_print_status,
+        local_port=args.local_port,
     )
     await client.start()
     try:
@@ -807,6 +850,7 @@ async def _run_listen_cli(args: argparse.Namespace) -> None:
         codename=args.codename,
         ssl_context=ssl_ctx,
         on_message=_on_msg,
+        local_port=args.local_port,
     )
     await client.start()
     print(f"Listening for incoming SMTPP messages as '{client.bound_codename}'... (Ctrl-C to stop)")
@@ -824,7 +868,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--codename",
         default=None,
-        help="Local endpoint codename (optional if client IP uniquely identifies route)",
+        help="Local endpoint codename (optional if client IP/port uniquely identifies route)",
+    )
+    parser.add_argument(
+        "--local-port",
+        type=int,
+        default=None,
+        help="Bind client TCP socket to a specific whitelisted local port (when server route sets 'ports')",
     )
     parser.add_argument("--ca-cert", default=None, help="CA PEM certificate path for WSS")
     parser.add_argument(

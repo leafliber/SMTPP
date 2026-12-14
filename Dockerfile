@@ -54,6 +54,8 @@ RUN mkdir -p src && echo "fn main() {}" > src/main.rs && \
     rm -rf src
 
 # Build actual smtpp-server release binary
+COPY smtpp-server/compat ./compat
+COPY smtpp-server/build.rs ./build.rs
 COPY smtpp-server/src ./src
 RUN set -eux; \
     touch src/main.rs; \

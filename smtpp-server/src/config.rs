@@ -1,7 +1,8 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 /// Default binary attachment limit per Draft email: 45 MiB (47,185,920 bytes)
@@ -54,13 +55,16 @@ max_retries = 3
 draft_ttl_secs = 86400
 
 # =============================================================================
-# Static Destination Codename <-> Client IP Routing Table
+# Static Destination Codename <-> Client Host/Port Routing Table
+#   - client_ip : IPv4, IPv6, or "localhost" (server's own local interfaces)
+#   - ports     : Optional allowed client TCP ports (omit to allow any port)
 # =============================================================================
 
 [[routes]]
 codename = "ALPHA_OPS"
 owner_node = "server_a"
-client_ip = "127.0.0.1"
+client_ip = "localhost"
+# ports = [51001, 51002]
 description = "Zone A Local Operations Client"
 
 [[routes]]
@@ -166,17 +170,130 @@ pub struct MailConfig {
     pub dedup_window_size: usize,
 }
 
+/// Host binding specification for a static route entry:
+/// supports explicit IPv4/IPv6 addresses as well as `"localhost"` (server-local interfaces).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientHostSpec {
+    /// Server-local address: matches loopback (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1`)
+    /// or connections originating from the server's own local socket IP.
+    Localhost,
+    /// Explicit IPv4 or IPv6 client address.
+    Ip(IpAddr),
+}
+
+impl ClientHostSpec {
+    pub fn matches(&self, peer_ip: IpAddr, server_local_ip: IpAddr) -> bool {
+        let norm_peer = normalize_ip(peer_ip);
+        let norm_local = normalize_ip(server_local_ip);
+        match self {
+            ClientHostSpec::Localhost => {
+                norm_peer.is_loopback() || (!norm_local.is_unspecified() && norm_peer == norm_local)
+            }
+            ClientHostSpec::Ip(expected) => normalize_ip(*expected) == norm_peer,
+        }
+    }
+}
+
+impl fmt::Display for ClientHostSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ClientHostSpec::Localhost => write!(f, "localhost"),
+            ClientHostSpec::Ip(ip) => write!(f, "{}", ip),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ClientHostSpec {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("localhost") {
+            return Ok(ClientHostSpec::Localhost);
+        }
+        let ip: IpAddr = trimmed.parse().map_err(|_| {
+            serde::de::Error::custom(format!(
+                "invalid client_ip '{}': expected IPv4, IPv6, or \"localhost\"",
+                trimmed
+            ))
+        })?;
+        Ok(ClientHostSpec::Ip(ip))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PortsInput {
+    Single(u16),
+    Multiple(Vec<u16>),
+}
+
+fn deserialize_optional_ports<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<u16>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<PortsInput>::deserialize(deserializer)?;
+    Ok(opt.map(|inp| match inp {
+        PortsInput::Single(p) => vec![p],
+        PortsInput::Multiple(v) => v,
+    }))
+}
+
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                IpAddr::V4(v4)
+            } else if v6.is_loopback() {
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+            } else {
+                IpAddr::V6(v6)
+            }
+        }
+        other => other,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct RouteEntry {
     /// Logical destination codename (e.g. "ALPHA_OPS", "BRAVO_CORE")
     pub codename: String,
     /// Server node ID that owns this endpoint
     pub owner_node: String,
-    /// Static IP address bound to this client on its owner server side
-    pub client_ip: IpAddr,
+    /// Static client host bound to this route on its owner server side (IPv4/IPv6 or "localhost")
+    pub client_ip: ClientHostSpec,
+    /// Optional whitelist of allowed client TCP ports; when omitted (`None`), any port is permitted
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_ports",
+        alias = "port",
+        alias = "client_ports",
+        alias = "allowed_ports"
+    )]
+    pub ports: Option<Vec<u16>>,
     /// Optional human-readable description
     #[serde(default)]
     pub description: String,
+}
+
+impl RouteEntry {
+    pub fn matches_ip(&self, peer_ip: IpAddr, server_local_ip: IpAddr) -> bool {
+        self.client_ip.matches(peer_ip, server_local_ip)
+    }
+
+    pub fn matches_port(&self, peer_port: u16) -> bool {
+        self.ports
+            .as_ref()
+            .map_or(true, |allowed| allowed.contains(&peer_port))
+    }
+
+    pub fn matches_endpoint(&self, peer_addr: SocketAddr, server_local_ip: IpAddr) -> bool {
+        self.matches_ip(peer_addr.ip(), server_local_ip) && self.matches_port(peer_addr.port())
+    }
 }
 
 fn default_handshake_timeout_secs() -> u64 {
@@ -340,6 +457,17 @@ impl ServerConfig {
                     route.codename,
                     route.owner_node
                 );
+            }
+            if let Some(ref port_list) = route.ports {
+                if port_list.is_empty() {
+                    bail!(
+                        "route '{}' has empty 'ports' array; omit 'ports' to allow all ports, or list valid port numbers (1..=65535)",
+                        route.codename
+                    );
+                }
+                if port_list.contains(&0) {
+                    bail!("route '{}' contains invalid port 0 in 'ports'", route.codename);
+                }
             }
         }
 

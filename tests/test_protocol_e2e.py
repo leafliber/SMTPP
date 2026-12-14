@@ -24,8 +24,10 @@ import email
 import email.utils
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import socket
 import struct
 import sys
 import tempfile
@@ -235,7 +237,7 @@ class ReferenceSmtppV2Node:
         node_id: str,
         peer_node: str,
         auth_token: str,
-        routes: List[Dict[str, str]],
+        routes: List[Dict[str, Any]],
         drafts_dir: Path,
         crypto: ImbpV2CryptoRef,
         max_attachment_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES,
@@ -434,8 +436,42 @@ class ReferenceSmtppV2Node:
                 }
             )
 
+    @staticmethod
+    def _matches_host(spec: str, peer_ip: str, local_ip: str) -> bool:
+        p = ipaddress.ip_address(peer_ip)
+        loc = ipaddress.ip_address(local_ip)
+        if isinstance(p, ipaddress.IPv6Address) and p.ipv4_mapped:
+            p = p.ipv4_mapped
+        if isinstance(loc, ipaddress.IPv6Address) and loc.ipv4_mapped:
+            loc = loc.ipv4_mapped
+        if spec.strip().lower() == "localhost":
+            return p.is_loopback or (not loc.is_unspecified and p == loc)
+        exp = ipaddress.ip_address(spec.strip())
+        return p == exp
+
+    @staticmethod
+    def _matches_port(allowed_ports: Optional[List[int]], peer_port: int) -> bool:
+        if allowed_ports is None:
+            return True
+        return peer_port in allowed_ports
+
     async def _handle_tcp(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        peer_ip = writer.get_extra_info("peername")[0]
+        peer_info = writer.get_extra_info("peername")
+        local_info = writer.get_extra_info("sockname")
+        peer_ip, peer_port = peer_info[0], int(peer_info[1])
+        local_ip = local_info[0] if local_info else "127.0.0.1"
+
+        # Layer-1 pre-handshake TCP firewall guard
+        permitted = any(
+            r["owner_node"] == self.node_id
+            and self._matches_host(r["client_ip"], peer_ip, local_ip)
+            and self._matches_port(r.get("ports"), peer_port)
+            for r in self.routes.values()
+        )
+        if not permitted:
+            writer.close()
+            await writer.wait_closed()
+            return
         req_line = await reader.readline()
         if not req_line:
             writer.close()
@@ -478,8 +514,12 @@ class ReferenceSmtppV2Node:
             await conn.send_json({"type": "AUTH_ERR", "reason": "Unauthorized codename/node"})
             writer.close()
             return
-        if route["client_ip"] != peer_ip:
+        if not self._matches_host(route["client_ip"], peer_ip, local_ip):
             await conn.send_json({"type": "AUTH_ERR", "reason": f"IP mismatch for {code}"})
+            writer.close()
+            return
+        if not self._matches_port(route.get("ports"), peer_port):
+            await conn.send_json({"type": "AUTH_ERR", "reason": f"Port {peer_port} not allowed for {code}"})
             writer.close()
             return
 
@@ -666,10 +706,23 @@ class SmtppImbpV2Tests(unittest.TestCase):
         asyncio.run(self._async_e2e_flow())
 
     async def _async_e2e_flow(self) -> None:
-        routes = [
-            {"codename": "ALPHA_OPS", "owner_node": "server_a", "client_ip": "127.0.0.1"},
-            {"codename": "ALPHA_SENSOR", "owner_node": "server_a", "client_ip": "127.0.0.1"},
-            {"codename": "BRAVO_CORE", "owner_node": "server_b", "client_ip": "127.0.0.1"},
+        # Reserve an available ephemeral TCP port to test strict `ports = [whitelisted_port]` enforcement
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", 0))
+            whitelisted_port = probe.getsockname()[1]
+
+        routes: List[Dict[str, Any]] = [
+            # "localhost" WITH explicit port whitelist (`ports` configured)
+            {
+                "codename": "ALPHA_OPS",
+                "owner_node": "server_a",
+                "client_ip": "localhost",
+                "ports": [whitelisted_port],
+            },
+            # "localhost" WITHOUT `ports` field ("不写该字段表明不进行配置" -> any port allowed)
+            {"codename": "ALPHA_SENSOR", "owner_node": "server_a", "client_ip": "localhost"},
+            {"codename": "BRAVO_CORE", "owner_node": "server_b", "client_ip": "localhost"},
             {"codename": "BRAVO_AUDIT", "owner_node": "server_b", "client_ip": "127.0.0.1"},
             {"codename": "ALPHA_STRICT_IP", "owner_node": "server_a", "client_ip": "10.99.99.99"},
         ]
@@ -720,18 +773,31 @@ class SmtppImbpV2Tests(unittest.TestCase):
             url_b = f"ws://127.0.0.1:{server_b.port}"
 
             try:
-                # 1. Verify AUTH rejections
+                # 1. Verify AUTH rejections (bad token, IP mismatch, and unlisted port for ALPHA_OPS!)
                 with self.assertRaises(SmtppAuthError):
                     await SmtppClient(
-                        url_a, token="wrong", codename="ALPHA_OPS", auto_reconnect=False
+                        url_a,
+                        token="wrong",
+                        codename="ALPHA_OPS",
+                        local_port=whitelisted_port,
+                        auto_reconnect=False,
                     ).start()
                 with self.assertRaises(SmtppAuthError):
                     await SmtppClient(
                         url_a, token="tok-a", codename="ALPHA_STRICT_IP", auto_reconnect=False
                     ).start()
+                # ALPHA_OPS requires `ports = [whitelisted_port]`; connecting from an unlisted port MUST fail!
+                with self.assertRaises(SmtppAuthError):
+                    await SmtppClient(
+                        url_a, token="tok-a", codename="ALPHA_OPS", auto_reconnect=False
+                    ).start()
 
-                # 2. Connect active clients (leave BRAVO_AUDIT offline first)
-                alpha_ops = SmtppClient(url_a, token="tok-a", codename="ALPHA_OPS")
+                # 2. Connect active clients:
+                #    - ALPHA_OPS binds `local_port=whitelisted_port` on "localhost" -> succeeds!
+                #    - ALPHA_SENSOR omits `ports` in route -> connects from any port on "localhost"!
+                alpha_ops = SmtppClient(
+                    url_a, token="tok-a", codename="ALPHA_OPS", local_port=whitelisted_port
+                )
                 alpha_sensor = SmtppClient(url_a, token="tok-a", codename="ALPHA_SENSOR")
                 bravo_core = SmtppClient(url_b, token="tok-b", codename="BRAVO_CORE")
                 await asyncio.gather(alpha_ops.start(), alpha_sensor.start(), bravo_core.start())

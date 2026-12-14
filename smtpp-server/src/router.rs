@@ -7,7 +7,7 @@ use crate::protocol::{
 use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, info, warn};
@@ -142,12 +142,28 @@ impl RouterCore {
         &self.cfg
     }
 
+    /// Fast pre-handshake TCP firewall check: returns `true` only if `(peer_ip, peer_port)`
+    /// satisfies at least one local route owned by this server node.
+    pub fn is_peer_endpoint_permitted(
+        &self,
+        peer_addr: SocketAddr,
+        server_local_ip: IpAddr,
+    ) -> bool {
+        let local_node = &self.cfg.node.node_id;
+        self.routes
+            .values()
+            .any(|r| &r.owner_node == local_node && r.matches_endpoint(peer_addr, server_local_ip))
+    }
+
     pub fn authenticate_route(
         &self,
-        peer_ip: IpAddr,
+        peer_addr: SocketAddr,
+        server_local_ip: IpAddr,
         claimed_codename: Option<&str>,
     ) -> Result<String> {
         let local_node = &self.cfg.node.node_id;
+        let peer_ip = peer_addr.ip();
+        let peer_port = peer_addr.port();
 
         if let Some(code) = claimed_codename.map(str::trim).filter(|s| !s.is_empty()) {
             let route = self
@@ -162,12 +178,20 @@ impl RouterCore {
                     route.owner_node
                 );
             }
-            if normalize_ip(route.client_ip) != normalize_ip(peer_ip) {
+            if !route.matches_ip(peer_ip, server_local_ip) {
                 bail!(
                     "source IP {} is not authorized for codename '{}' (expected {})",
                     peer_ip,
                     code,
                     route.client_ip
+                );
+            }
+            if !route.matches_port(peer_port) {
+                bail!(
+                    "source port {} is not in allowed ports {:?} for codename '{}'",
+                    peer_port,
+                    route.ports.as_deref().unwrap_or(&[]),
+                    code
                 );
             }
             Ok(route.codename.clone())
@@ -176,16 +200,21 @@ impl RouterCore {
                 .routes
                 .values()
                 .filter(|r| {
-                    &r.owner_node == local_node && normalize_ip(r.client_ip) == normalize_ip(peer_ip)
+                    &r.owner_node == local_node && r.matches_endpoint(peer_addr, server_local_ip)
                 })
                 .collect();
 
             match matches.len() {
-                0 => bail!("no local codename bound to source IP {}", peer_ip),
+                0 => bail!(
+                    "no local codename authorizes source endpoint {}:{}",
+                    peer_ip,
+                    peer_port
+                ),
                 1 => Ok(matches[0].codename.clone()),
                 _ => bail!(
-                    "multiple local codenames share source IP {}; please specify 'codename' in AUTH",
-                    peer_ip
+                    "multiple local codenames match endpoint {}:{}; please specify 'codename' in AUTH",
+                    peer_ip,
+                    peer_port
                 ),
             }
         }
@@ -960,20 +989,5 @@ impl RouterCore {
         if let Some(session) = inner.sessions.get(codename) {
             let _ = session.tx.send(frame);
         }
-    }
-}
-
-fn normalize_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                IpAddr::V4(v4)
-            } else if v6.is_loopback() {
-                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-            } else {
-                IpAddr::V6(v6)
-            }
-        }
-        other => other,
     }
 }
