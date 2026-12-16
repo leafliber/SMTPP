@@ -28,7 +28,11 @@ imap_password = "your-email-app-password"
 drafts_folder = "Drafts"
 accept_invalid_certs = false
 
-poll_interval_secs = 60
+# 空闲期低频轮询间隔（默认 180 秒）+ 活跃期自适应加速轮询间隔（默认 30 秒，持续保持 180 秒）
+poll_interval_secs = 180
+active_poll_interval_secs = 30
+active_window_secs = 180
+immediate_outbound_flush = true
 poll_jitter_secs = 5
 
 # 64 位十六进制 (256-bit) 预共享主密钥，所有共享该草稿箱的 Rust 服务端必须一致
@@ -36,7 +40,7 @@ psk_hex = "8f4b2e91c7a053d61e84b9207c3f5a1d6e9b0c42781a3f5d90c2e4b6a81d3f57"
 
 max_attachment_bytes = 47185920
 max_fragment_bytes = 46137344
-ack_timeout_secs = 180
+ack_timeout_secs = 360
 max_retries = 3
 draft_ttl_secs = 86400
 reassembly_timeout_secs = 600

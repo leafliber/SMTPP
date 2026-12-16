@@ -795,6 +795,9 @@ class SmtppOutboundProxyTests(unittest.TestCase):
 
         web_import_a = (ROOT_DIR / "config" / "server_a.toml").read_text(encoding="utf-8")
         self.assertIn('node_id = "server_a"', web_import_a)
+        self.assertIn("poll_interval_secs = 180", web_import_a)
+        self.assertIn("active_poll_interval_secs = 30", web_import_a)
+        self.assertIn("immediate_outbound_flush = true", web_import_a)
         self.assertIn("[[routes]]", web_import_a)
 
         with tempfile.TemporaryDirectory() as tmpdir:

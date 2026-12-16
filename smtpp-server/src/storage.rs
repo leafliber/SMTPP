@@ -144,7 +144,7 @@ impl ImapDraftStorage {
         cfg: &MailConfig,
         folder_cache: Option<&Arc<StdMutex<Option<String>>>>,
     ) -> Result<(imap::Session<RustlsImapStream>, bool, u32, u32, String)> {
-        let mut client = match Self::dial_imaps_greeting(&cfg.imap_host, cfg.imap_port, cfg.accept_invalid_certs) {
+        let client = match Self::dial_imaps_greeting(&cfg.imap_host, cfg.imap_port, cfg.accept_invalid_certs) {
             Ok(c) => c,
             Err(primary_err) => {
                 // Enterprise mail systems frequently expose Webmail on `mail.<domain>` (443 only)

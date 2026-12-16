@@ -55,6 +55,9 @@ pub struct EngineStatusSummary {
     pub mail_driver: String,
     pub mail_target_desc: String,
     pub poll_interval_secs: u64,
+    pub active_poll_interval_secs: u64,
+    pub active_window_secs: u64,
+    pub immediate_outbound_flush: bool,
     pub max_attachment_bytes: usize,
     pub routes_total: usize,
     pub routes_enabled: usize,
@@ -290,6 +293,8 @@ impl EngineController {
                     outbox_total_frames: 0,
                     outbox_total_acks: 0,
                     peer_outboxes: Vec::new(),
+                    adaptive_fast_mode: false,
+                    active_mode_remaining_secs: 0,
                 }
             };
             (
@@ -336,6 +341,9 @@ impl EngineController {
             mail_driver: cfg.mail.driver.clone(),
             mail_target_desc,
             poll_interval_secs: cfg.mail.poll_interval_secs,
+            active_poll_interval_secs: cfg.mail.effective_active_poll_interval_secs(),
+            active_window_secs: cfg.mail.active_window_secs,
+            immediate_outbound_flush: cfg.mail.immediate_outbound_flush,
             max_attachment_bytes: cfg.mail.max_attachment_bytes,
             routes_total: cfg.routes.len(),
             routes_enabled,

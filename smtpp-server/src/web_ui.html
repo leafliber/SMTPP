@@ -1160,22 +1160,50 @@
 
             <div class="field" id="fld-poll-secs">
               <label>
-                <span>草稿箱定时轮询周期 (秒)</span>
-                <span class="unit-tag" id="unit-poll-secs">= 1 分 0 秒</span>
+                <span>空闲期低频轮询周期 (秒)</span>
+                <span style="display:flex;gap:6px;align-items:center;">
+                  <span class="unit-tag" id="unit-poll-secs">= 3 分 0 秒</span>
+                  <span class="dirty-tag hidden">已修改</span>
+                </span>
               </label>
               <input type="number" id="cfg-poll-secs" min="1" max="86400" oninput="evaluateConfigDirty()" />
               <div class="chip-row">
-                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 60)">60s (标准)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 180)">180s (默认 3分)</button>
                 <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 120)">120s (2分)</button>
-                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 180)">180s (3分)</button>
                 <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 300)">300s (5分)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-poll-secs', 60)">60s (1分)</button>
               </div>
+            </div>
+
+            <div class="field" id="fld-active-poll-secs">
+              <label>
+                <span>活跃期自适应加速轮询 (秒)</span>
+                <span style="display:flex;gap:6px;align-items:center;">
+                  <span class="unit-tag" id="unit-active-poll-secs">= 30 秒</span>
+                  <span class="dirty-tag hidden">已修改</span>
+                </span>
+              </label>
+              <input type="number" id="cfg-active-poll-secs" min="1" max="86400" oninput="evaluateConfigDirty()" />
+              <div class="chip-row">
+                <button type="button" class="chip" onclick="setFieldVal('cfg-active-poll-secs', 30)">30s (默认加速)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-active-poll-secs', 15)">15s (高频)</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-active-poll-secs', 20)">20s</button>
+                <button type="button" class="chip" onclick="setFieldVal('cfg-active-poll-secs', 60)">60s</button>
+              </div>
+            </div>
+
+            <div class="field" id="fld-immediate-flush">
+              <label><span>出站即发加速机制</span><span class="dirty-tag hidden">已修改</span></label>
+              <label class="checkbox-row" style="height:37px;">
+                <input type="checkbox" id="cfg-immediate-flush" onchange="evaluateConfigDirty()" />
+                <span>请求入队立即写入草稿箱并激活活跃期快轮询 (immediate_outbound_flush)</span>
+              </label>
             </div>
 
             <div class="field" id="fld-jitter-secs">
               <label><span>防撞车随机抖动窗口 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
               <input type="number" id="cfg-jitter-secs" min="0" max="120" oninput="evaluateConfigDirty()" />
-              <span class="hint">每轮自动叠加 0~N 秒随机偏移，防止两端同时抢占同一邮箱连接</span>
+              <span class="hint">空闲期叠加 0~N 秒随机偏移（活跃期自动收敛至 0~2 秒）</span>
             </div>
           </div>
 
@@ -1225,6 +1253,10 @@
                 <div class="field" id="fld-proxy-idle">
                   <label><span>长连接 TCP 会话空闲超时 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
                   <input type="number" id="cfg-proxy-idle" min="5" oninput="evaluateConfigDirty()" />
+                </div>
+                <div class="field" id="fld-active-window">
+                  <label><span>活跃期保持时长窗口 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
+                  <input type="number" id="cfg-active-window" min="10" max="86400" oninput="evaluateConfigDirty()" />
                 </div>
                 <div class="field" id="fld-draft-ttl">
                   <label><span>僵尸草稿 TTL 自动回收时间 (秒)</span><span class="dirty-tag hidden">已修改</span></label>
@@ -1682,8 +1714,12 @@
     document.getElementById('kpi-sync-sub').textContent =
       `周期成功: ${sync.success_cycles} · 错误: ${sync.error_cycles} · GC清理: ${sync.drafts_gc_deleted_total}`;
 
+    const fastTag = eng.immediate_outbound_flush ? '出站即发' : '定时出站';
+    const modeTag = live.adaptive_fast_mode
+      ? `活跃加速 ${eng.active_poll_interval_secs}s (余${live.active_mode_remaining_secs}s)`
+      : `空闲低频 ${eng.poll_interval_secs}s`;
     document.getElementById('ov-meta-line').textContent =
-      `运行时长: ${fmtUptime(eng.uptime_secs)} · 邮箱总线: ${eng.mail_target_desc} (${eng.poll_interval_secs}s 轮询) · SQLite: ${tel.db_stats.sqlite_path} (${fmtBytes(tel.db_stats.file_size_bytes + tel.db_stats.wal_size_bytes)}) · 配置版本 v${eng.revision}`;
+      `运行时长: ${fmtUptime(eng.uptime_secs)} · 邮箱总线: ${eng.mail_target_desc} (${modeTag} · ${fastTag}) · SQLite: ${tel.db_stats.sqlite_path} (${fmtBytes(tel.db_stats.file_size_bytes + tel.db_stats.wal_size_bytes)}) · 配置版本 v${eng.revision}`;
 
     renderTimeseriesSvg(tel.timeseries || []);
     renderOverviewRoutesTable(ov.routes || [], tel.route_stats || [], eng.node_id);
@@ -2246,14 +2282,16 @@ python3 smtpp-client/smtpp_client.py \\
     document.getElementById('snap-ws-meta').textContent =
       `Token: ${maskSecret(c.ws.auth_token)} · ${hasSrcLimit ? '已启用来源白名单' : '默认不限来源'}`;
 
+    const actPoll = c.mail.active_poll_interval_secs || 30;
+    const immTag = c.mail.immediate_outbound_flush !== false ? '出站即发' : '仅定时发';
     if (c.mail.driver === 'imap') {
       document.getElementById('snap-mail-main').textContent =
         `IMAPS · ${c.mail.imap_host || '(未填主机)'}:${c.mail.imap_port}`;
       document.getElementById('snap-mail-meta').textContent =
-        `目录: ${c.mail.drafts_folder} · 轮询: ${c.mail.poll_interval_secs}s · 上限: ${fmtBytes(c.mail.max_attachment_bytes)}`;
+        `目录: ${c.mail.drafts_folder} · 空闲 ${c.mail.poll_interval_secs}s / 活跃 ${actPoll}s (${immTag}) · 上限: ${fmtBytes(c.mail.max_attachment_bytes)}`;
     } else {
       document.getElementById('snap-mail-main').textContent = `本地目录 · ${c.mail.mock_dir_path}`;
-      document.getElementById('snap-mail-meta').textContent = `轮询: ${c.mail.poll_interval_secs}s`;
+      document.getElementById('snap-mail-meta').textContent = `空闲 ${c.mail.poll_interval_secs}s / 活跃 ${actPoll}s (${immTag})`;
     }
   }
 
@@ -2310,11 +2348,14 @@ python3 smtpp-client/smtpp_client.py \\
     document.getElementById('cfg-accept-invalid-certs').checked = !!c.mail.accept_invalid_certs;
     document.getElementById('cfg-mock-dir').value = c.mail.mock_dir_path || './.mock_drafts';
     document.getElementById('cfg-psk-hex').value = c.mail.psk_hex || '';
-    document.getElementById('cfg-poll-secs').value = c.mail.poll_interval_secs || 60;
+    document.getElementById('cfg-poll-secs').value = c.mail.poll_interval_secs || 180;
+    document.getElementById('cfg-active-poll-secs').value = c.mail.active_poll_interval_secs || 30;
+    document.getElementById('cfg-active-window').value = c.mail.active_window_secs || 180;
+    document.getElementById('cfg-immediate-flush').checked = c.mail.immediate_outbound_flush !== false;
     document.getElementById('cfg-jitter-secs').value = c.mail.poll_jitter_secs ?? 5;
     document.getElementById('cfg-max-att').value = c.mail.max_attachment_bytes || 47185920;
     document.getElementById('cfg-max-frag').value = c.mail.max_fragment_bytes || 46137344;
-    document.getElementById('cfg-ack-timeout').value = c.mail.ack_timeout_secs || 180;
+    document.getElementById('cfg-ack-timeout').value = c.mail.ack_timeout_secs || 360;
     document.getElementById('cfg-max-retries').value = c.mail.max_retries ?? 3;
     document.getElementById('cfg-proxy-conn-timeout').value = c.mail.proxy_connect_timeout_secs || 15;
     document.getElementById('cfg-proxy-init-wait').value = c.mail.proxy_initial_wait_ms || 600;
@@ -2341,12 +2382,15 @@ python3 smtpp-client/smtpp_client.py \\
       drafts_folder: document.getElementById('cfg-drafts-folder').value.trim() || 'Drafts',
       accept_invalid_certs: document.getElementById('cfg-accept-invalid-certs').checked,
       mock_dir_path: document.getElementById('cfg-mock-dir').value.trim() || './.mock_drafts',
-      poll_interval_secs: Number(document.getElementById('cfg-poll-secs').value || 60),
+      poll_interval_secs: Number(document.getElementById('cfg-poll-secs').value || 180),
+      active_poll_interval_secs: Number(document.getElementById('cfg-active-poll-secs').value || 30),
+      active_window_secs: Number(document.getElementById('cfg-active-window').value || 180),
+      immediate_outbound_flush: document.getElementById('cfg-immediate-flush').checked,
       poll_jitter_secs: Number(document.getElementById('cfg-jitter-secs').value || 0),
       psk_hex: document.getElementById('cfg-psk-hex').value.trim().toLowerCase(),
       max_attachment_bytes: Number(document.getElementById('cfg-max-att').value || 47185920),
       max_fragment_bytes: Number(document.getElementById('cfg-max-frag').value || 46137344),
-      ack_timeout_secs: Number(document.getElementById('cfg-ack-timeout').value || 180),
+      ack_timeout_secs: Number(document.getElementById('cfg-ack-timeout').value || 360),
       max_retries: Number(document.getElementById('cfg-max-retries').value ?? 3),
       draft_ttl_secs: Number(document.getElementById('cfg-draft-ttl').value || 86400),
       reassembly_timeout_secs: (baselineConfig && baselineConfig.mail.reassembly_timeout_secs) || 600,
@@ -2392,6 +2436,7 @@ python3 smtpp-client/smtpp_client.py \\
     // Units
     document.getElementById('unit-ws-frame').textContent = fmtBytes(draft.ws.max_ws_frame_bytes);
     document.getElementById('unit-poll-secs').textContent = '= ' + fmtDurationSecs(draft.mail.poll_interval_secs);
+    document.getElementById('unit-active-poll-secs').textContent = '= ' + fmtDurationSecs(draft.mail.active_poll_interval_secs);
     document.getElementById('unit-max-att').textContent = fmtBytes(draft.mail.max_attachment_bytes);
     document.getElementById('unit-max-frag').textContent = fmtBytes(draft.mail.max_fragment_bytes);
 
@@ -2451,7 +2496,10 @@ python3 smtpp-client/smtpp_client.py \\
       ['fld-accept-certs', '证书校验', draft.mail.accept_invalid_certs !== b.mail.accept_invalid_certs],
       ['fld-mock-dir', '模拟目录', draft.mail.mock_dir_path !== b.mail.mock_dir_path],
       ['fld-psk-hex', '预共享主密钥', draft.mail.psk_hex !== (b.mail.psk_hex || '').toLowerCase()],
-      ['fld-poll-secs', '轮询周期', draft.mail.poll_interval_secs !== b.mail.poll_interval_secs],
+      ['fld-poll-secs', '空闲轮询周期', draft.mail.poll_interval_secs !== b.mail.poll_interval_secs],
+      ['fld-active-poll-secs', '活跃加速周期', draft.mail.active_poll_interval_secs !== (b.mail.active_poll_interval_secs || 30)],
+      ['fld-immediate-flush', '出站即发开关', draft.mail.immediate_outbound_flush !== (b.mail.immediate_outbound_flush !== false)],
+      ['fld-active-window', '活跃保持窗口', draft.mail.active_window_secs !== (b.mail.active_window_secs || 180)],
       ['fld-jitter-secs', '随机抖动', draft.mail.poll_jitter_secs !== b.mail.poll_jitter_secs],
       ['fld-max-att', '附件大小上限', draft.mail.max_attachment_bytes !== b.mail.max_attachment_bytes],
       ['fld-max-frag', '自动分片阈值', draft.mail.max_fragment_bytes !== b.mail.max_fragment_bytes],
@@ -2703,7 +2751,7 @@ python3 smtpp-client/smtpp_client.py \\
           <div class="mono" style="font-size:12.5px;color:#cbd5e1;line-height:1.7;">
             • 节点拓扑: <strong>${esc(p.node.node_id)}</strong> ⇄ [${esc(p.node.peer_nodes.join(', '))}] ${p.node.localhost_alias ? '(localhost → '+esc(p.node.localhost_alias)+')' : ''}<br/>
             • WebSocket: ${esc(p.ws.listen_addr)} · Token: ${esc(maskSecret(p.ws.auth_token))}<br/>
-            • 邮箱总线: ${esc(p.mail.driver)} (${p.mail.driver==='imap' ? esc(p.mail.imap_host+':'+p.mail.imap_port+' / '+p.mail.drafts_folder) : esc(p.mail.mock_dir_path)}) · 轮询 ${p.mail.poll_interval_secs}s<br/>
+            • 邮箱总线: ${esc(p.mail.driver)} (${p.mail.driver==='imap' ? esc(p.mail.imap_host+':'+p.mail.imap_port+' / '+p.mail.drafts_folder) : esc(p.mail.mock_dir_path)}) · 空闲 ${p.mail.poll_interval_secs}s / 活跃 ${p.mail.active_poll_interval_secs || 30}s (${p.mail.immediate_outbound_flush !== false ? '出站即发' : '定时发'})<br/>
             • 目标路由 (${p.routes.length} 条): ${esc(routeList || '无')}
           </div>`;
         showToast('配置校验通过，确认无误后点击“确认导入并热生效”');
@@ -2788,10 +2836,17 @@ python3 smtpp-client/smtpp_client.py \\
   setInterval(() => {
     const el = document.getElementById('hdr-sync-countdown');
     if (!nextSyncAtMs || nextSyncAtMs <= 0) {
+      el.className = 'badge badge-dim';
       el.textContent = '同步: 待机';
     } else {
       const rem = Math.max(0, Math.ceil((nextSyncAtMs - Date.now()) / 1000));
-      el.textContent = rem > 0 ? `下次草稿同步: ${rem}s` : '正在同步草稿箱...';
+      const isFast = latestOverview && latestOverview.live && latestOverview.live.adaptive_fast_mode;
+      const eng = latestOverview && latestOverview.engine;
+      const modePrefix = isFast
+        ? `⚡ 活跃加速 ${eng ? eng.active_poll_interval_secs : 30}s`
+        : `空闲 ${eng ? eng.poll_interval_secs : 180}s`;
+      el.className = 'badge ' + (isFast ? 'badge-info' : 'badge-dim');
+      el.textContent = rem > 0 ? `${modePrefix} · 下次 ${rem}s` : `${modePrefix} · 正在同步...`;
     }
   }, 1000);
 

@@ -11,11 +11,12 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, Mutex, Notify};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -88,6 +89,8 @@ pub struct LiveRouterSnapshot {
     pub outbox_total_frames: usize,
     pub outbox_total_acks: usize,
     pub peer_outboxes: Vec<PeerOutboxView>,
+    pub adaptive_fast_mode: bool,
+    pub active_mode_remaining_secs: u64,
 }
 
 enum DirectWriteCmd {
@@ -121,6 +124,13 @@ struct PeerOutbox {
     frames: VecDeque<QueuedInternalFrame>,
 }
 
+struct PendingExitOpen {
+    meta: ProxyOpenMeta,
+    initial_bytes: Vec<u8>,
+    expected_in_seq: u64,
+    reorder_buf: BTreeMap<u64, (Vec<u8>, bool)>,
+}
+
 pub struct InFlightBundle {
     pub bundle: MailBundle,
     pub last_sent_at: Instant,
@@ -142,6 +152,8 @@ pub struct RouterCore {
     cfg: RwLock<Arc<RuntimeConfig>>,
     routes: RwLock<HashMap<String, RouteEntry>>,
     db: Arc<DbStore>,
+    outbound_notify: Arc<Notify>,
+    active_until_ms: AtomicU64,
     inner: Mutex<RouterInner>,
 }
 
@@ -188,10 +200,18 @@ impl RouterCore {
             );
         }
 
+        let initial_active_until = if !in_flight_bundles.is_empty() {
+            now_epoch_ms.saturating_add(cfg.mail.active_window_secs.saturating_mul(1000))
+        } else {
+            0
+        };
+
         Self {
             cfg: RwLock::new(Arc::new(cfg)),
             routes: RwLock::new(routes),
             db,
+            outbound_notify: Arc::new(Notify::new()),
+            active_until_ms: AtomicU64::new(initial_active_until),
             inner: Mutex::new(RouterInner {
                 next_session_id: 1,
                 sessions: HashMap::new(),
@@ -213,6 +233,59 @@ impl RouterCore {
 
     pub fn db(&self) -> &Arc<DbStore> {
         &self.db
+    }
+
+    pub fn outbound_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.outbound_notify)
+    }
+
+    /// Extends the adaptive active fast-polling window (`active_window_secs`).
+    pub fn touch_activity_window(&self) {
+        let cfg = self.config_arc();
+        let until = now_ms().saturating_add(cfg.mail.active_window_secs.saturating_mul(1000));
+        self.active_until_ms.fetch_max(until, Ordering::Relaxed);
+    }
+
+    /// Extends the active window and wakes `MailSyncWorker` immediately if `immediate_outbound_flush` is enabled.
+    fn trigger_outbound_business_frame(&self) {
+        self.touch_activity_window();
+        if self.config_arc().mail.immediate_outbound_flush {
+            self.outbound_notify.notify_one();
+        }
+    }
+
+    /// Returns `true` if any business frames (`ProxyOpen`/`ProxyData`/`ProxyClose`) are queued in memory.
+    pub async fn has_queued_outbound_frames(&self) -> bool {
+        let inner = self.inner.lock().await;
+        inner.peer_outboxes.values().any(|ob| !ob.frames.is_empty())
+    }
+
+    /// Returns `(is_adaptive_fast_mode, active_mode_remaining_secs)`.
+    pub async fn adaptive_poll_status(&self) -> (bool, u64) {
+        let now = now_ms();
+        let until = self.active_until_ms.load(Ordering::Relaxed);
+        let window_rem_secs = until.saturating_sub(now) / 1000;
+
+        let has_pending_work = {
+            let inner = self.inner.lock().await;
+            !inner.entry_streams.is_empty()
+                || !inner.exit_streams.is_empty()
+                || !inner.in_flight_bundles.is_empty()
+                || inner
+                    .peer_outboxes
+                    .values()
+                    .any(|ob| !ob.frames.is_empty() || !ob.acks.is_empty())
+        };
+
+        let is_active = has_pending_work || now < until;
+        let rem_secs = if window_rem_secs > 0 {
+            window_rem_secs
+        } else if has_pending_work {
+            self.config_arc().mail.effective_active_poll_interval_secs()
+        } else {
+            0
+        };
+        (is_active, rem_secs)
     }
 
     /// Zero-downtime hot update of routes and WS auth/ACL settings without dropping connections.
@@ -307,6 +380,23 @@ impl RouterCore {
         }
         peer_outboxes.sort_by(|a, b| a.peer_node.cmp(&b.peer_node));
 
+        let now = now_ms();
+        let until = self.active_until_ms.load(Ordering::Relaxed);
+        let window_rem_secs = until.saturating_sub(now) / 1000;
+        let has_pending_work = !inner.entry_streams.is_empty()
+            || !inner.exit_streams.is_empty()
+            || !inner.in_flight_bundles.is_empty()
+            || outbox_total_frames > 0
+            || outbox_total_acks > 0;
+        let adaptive_fast_mode = has_pending_work || now < until;
+        let active_mode_remaining_secs = if window_rem_secs > 0 {
+            window_rem_secs
+        } else if has_pending_work {
+            self.config_arc().mail.effective_active_poll_interval_secs()
+        } else {
+            0
+        };
+
         LiveRouterSnapshot {
             active_ws_sessions: ws_sessions.len(),
             ws_sessions,
@@ -316,6 +406,8 @@ impl RouterCore {
             outbox_total_frames,
             outbox_total_acks,
             peer_outboxes,
+            adaptive_fast_mode,
+            active_mode_remaining_secs,
         }
     }
 
@@ -360,6 +452,7 @@ impl RouterCore {
 
     pub async fn unregister_session(&self, session_id: u64) {
         let mut closed_streams = Vec::new();
+        let mut queued_remote_close = false;
         let removed_session = {
             let mut inner = self.inner.lock().await;
             let removed = inner.sessions.remove(&session_id);
@@ -377,6 +470,7 @@ impl RouterCore {
                     if let Some(dtx) = st.direct_tx {
                         let _ = dtx.send(DirectWriteCmd::Close);
                     } else if let Some(peer_node) = st.remote_node {
+                        queued_remote_close = true;
                         inner
                             .peer_outboxes
                             .entry(peer_node)
@@ -392,6 +486,10 @@ impl RouterCore {
             }
             removed
         };
+
+        if queued_remote_close {
+            self.trigger_outbound_business_frame();
+        }
 
         for (sid, codename) in closed_streams {
             self.db
@@ -624,6 +722,8 @@ impl RouterCore {
             }
         }
 
+        self.trigger_outbound_business_frame();
+
         info!(
             stream_id = %stream_id,
             source_id = %session.source_id,
@@ -635,14 +735,23 @@ impl RouterCore {
             "Queued PROXY_OPEN for remote exit server"
         );
 
+        let sync_mode_desc = if cfg.mail.immediate_outbound_flush {
+            format!(
+                "immediate outbound flush + {}s active fast poll",
+                cfg.mail.effective_active_poll_interval_secs()
+            )
+        } else {
+            format!("next mail sync <= {}s", cfg.mail.poll_interval_secs)
+        };
+
         let _ = session.tx.send(ServerWsFrame::Status {
             stream_id,
             dst_codename,
             dst_port,
             status: DeliveryStatus::Queued,
             detail: format!(
-                "Queued for exit server '{}' ({} initial bytes, next mail sync <= {}s)",
-                owner_node, total_len, cfg.mail.poll_interval_secs
+                "Queued for exit server '{}' ({} initial bytes, {})",
+                owner_node, total_len, sync_mode_desc
             ),
             ts_ms: opened_at_ms,
         });
@@ -667,7 +776,7 @@ impl RouterCore {
         let raw_len = raw.len() as u64;
         let max_frag = self.config_arc().mail.effective_max_fragment_bytes();
 
-        let dst_codename = {
+        let (dst_codename, queued_remote_data) = {
             let mut inner = self.inner.lock().await;
             let Some(st) = inner.entry_streams.get_mut(&stream_id) else {
                 return;
@@ -679,7 +788,7 @@ impl RouterCore {
 
             if let Some(ref dtx) = st.direct_tx {
                 let _ = dtx.send(DirectWriteCmd::Data { bytes: raw, eof });
-                codename
+                (codename, false)
             } else if let Some(peer_node) = st.remote_node.clone() {
                 let chunks: Vec<Vec<u8>> = if raw.is_empty() {
                     vec![Vec::new()]
@@ -700,11 +809,15 @@ impl RouterCore {
                         payload: chunk,
                     });
                 }
-                codename
+                (codename, true)
             } else {
                 return;
             }
         };
+
+        if queued_remote_data {
+            self.trigger_outbound_business_frame();
+        }
 
         if raw_len > 0 {
             self.db
@@ -713,7 +826,7 @@ impl RouterCore {
     }
 
     pub async fn handle_client_proxy_close(&self, session_id: u64, stream_id: String) {
-        let closed_codename = {
+        let (closed_codename, queued_remote_close) = {
             let mut inner = self.inner.lock().await;
             let Some(st) = inner.entry_streams.get(&stream_id) else {
                 return;
@@ -725,6 +838,7 @@ impl RouterCore {
             let codename = st.dst_codename.clone();
             if let Some(dtx) = st.direct_tx {
                 let _ = dtx.send(DirectWriteCmd::Close);
+                (codename, false)
             } else if let Some(peer_node) = st.remote_node {
                 inner
                     .peer_outboxes
@@ -736,9 +850,15 @@ impl RouterCore {
                         direction: ProxyDirection::ClientToTarget,
                         error: None,
                     }));
+                (codename, true)
+            } else {
+                (codename, false)
             }
-            codename
         };
+
+        if queued_remote_close {
+            self.trigger_outbound_business_frame();
+        }
 
         self.db
             .record_stream_closed(&stream_id, &closed_codename, None);
@@ -937,7 +1057,8 @@ impl RouterCore {
             );
         }
 
-        let mut pending_opens: Vec<(ProxyOpenMeta, Vec<u8>)> = Vec::new();
+        let mut pending_opens_order: Vec<String> = Vec::new();
+        let mut pending_opens_map: HashMap<String, PendingExitOpen> = HashMap::new();
         let mut acked_bundles_meta: Vec<(String, u64, Vec<String>)> = Vec::new();
         let mut traffic_updates: Vec<(String, String, u64, u64)> = Vec::new();
         let mut status_updates: Vec<(String, &'static str)> = Vec::new();
@@ -949,6 +1070,7 @@ impl RouterCore {
         let needs_ack = !bundle.manifest.frames.is_empty();
 
         if needs_ack {
+            self.touch_activity_window();
             self.db.enqueue_pending_ack(&src_node, &bundle_id);
         }
 
@@ -1043,12 +1165,38 @@ impl RouterCore {
                         let slice = raw_payload_blob
                             [meta.payload_offset..meta.payload_offset + meta.payload_len]
                             .to_vec();
-                        pending_opens.push((meta, slice));
+                        let sid = meta.stream_id.clone();
+                        let next_seq = meta.seq.saturating_add(1);
+                        pending_opens_order.push(sid.clone());
+                        pending_opens_map.insert(
+                            sid,
+                            PendingExitOpen {
+                                meta,
+                                initial_bytes: slice,
+                                expected_in_seq: next_seq,
+                                reorder_buf: BTreeMap::new(),
+                            },
+                        );
                     }
                     ManifestFrame::ProxyData(meta) => {
                         let slice = raw_payload_blob
                             [meta.payload_offset..meta.payload_offset + meta.payload_len]
                             .to_vec();
+                        if meta.direction == ProxyDirection::ClientToTarget {
+                            if let Some(po) = pending_opens_map.get_mut(&meta.stream_id) {
+                                po.reorder_buf.insert(meta.seq, (slice, meta.eof));
+                                while let Some((chunk, eof)) =
+                                    po.reorder_buf.remove(&po.expected_in_seq)
+                                {
+                                    po.expected_in_seq += 1;
+                                    po.initial_bytes.extend_from_slice(&chunk);
+                                    if eof {
+                                        po.meta.eof = true;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                         Self::ingest_proxy_data_locked(
                             &mut inner,
                             meta,
@@ -1059,6 +1207,12 @@ impl RouterCore {
                         );
                     }
                     ManifestFrame::ProxyClose(cf) => {
+                        if cf.direction == ProxyDirection::ClientToTarget {
+                            if let Some(po) = pending_opens_map.get_mut(&cf.stream_id) {
+                                po.meta.eof = true;
+                                continue;
+                            }
+                        }
                         Self::ingest_proxy_close_locked(&mut inner, cf, &mut closed_streams);
                     }
                 }
@@ -1076,16 +1230,18 @@ impl RouterCore {
                 .record_stream_closed(&sid, &codename, err_opt.as_deref());
         }
 
-        if !pending_opens.is_empty() {
-            let mut handles = Vec::with_capacity(pending_opens.len());
-            for (meta, initial_bytes) in pending_opens {
-                let router_clone = Arc::clone(self);
-                let peer_src = src_node.clone();
-                handles.push(tokio::spawn(async move {
-                    router_clone
-                        .execute_exit_proxy_open(peer_src, meta, initial_bytes)
-                        .await;
-                }));
+        if !pending_opens_order.is_empty() {
+            let mut handles = Vec::with_capacity(pending_opens_order.len());
+            for sid in pending_opens_order {
+                if let Some(pending) = pending_opens_map.remove(&sid) {
+                    let router_clone = Arc::clone(self);
+                    let peer_src = src_node.clone();
+                    handles.push(tokio::spawn(async move {
+                        router_clone
+                            .execute_exit_proxy_open(peer_src, pending)
+                            .await;
+                    }));
+                }
             }
             for h in handles {
                 let _ = h.await;
@@ -1199,9 +1355,14 @@ impl RouterCore {
     async fn execute_exit_proxy_open(
         self: &Arc<Self>,
         src_node: String,
-        meta: ProxyOpenMeta,
-        initial_bytes: Vec<u8>,
+        pending: PendingExitOpen,
     ) {
+        let PendingExitOpen {
+            meta,
+            initial_bytes,
+            expected_in_seq,
+            reorder_buf,
+        } = pending;
         let cfg = self.config_arc();
         let peer_label = format!("mail:{}", src_node);
 
@@ -1351,8 +1512,16 @@ impl RouterCore {
         let mut read_err: Option<String> = None;
         let mut tmp = vec![0u8; 64 * 1024];
 
+        let is_http_mutation = initial_bytes.starts_with(b"POST ")
+            || initial_bytes.starts_with(b"PUT ")
+            || initial_bytes.starts_with(b"PATCH ");
+
         while harvest_start.elapsed() < max_harvest_wall {
-            let wait = if harvested.is_empty() {
+            let only_interim_100 = harvested.starts_with(b"HTTP/1.1 100")
+                && !harvested[12..].windows(7).any(|w| w == b"HTTP/1.");
+            let wait = if only_interim_100 || (harvested.is_empty() && is_http_mutation) {
+                quiet_window.max(Duration::from_millis(6000))
+            } else if harvested.is_empty() {
                 quiet_window.max(Duration::from_millis(1500))
             } else {
                 quiet_window
@@ -1428,8 +1597,8 @@ impl RouterCore {
                 ExitProxyStream {
                     dst_codename: meta.dst_codename.clone(),
                     tx: cmd_tx,
-                    expected_in_seq: 1,
-                    reorder_buf: BTreeMap::new(),
+                    expected_in_seq,
+                    reorder_buf,
                 },
             );
         }
@@ -1543,21 +1712,24 @@ impl RouterCore {
             data.chunks(max_frag).map(|s| s.to_vec()).collect()
         };
         let count = chunks.len();
-        let mut inner = self.inner.lock().await;
-        let outbox = inner
-            .peer_outboxes
-            .entry(dst_peer_node.to_string())
-            .or_default();
+        {
+            let mut inner = self.inner.lock().await;
+            let outbox = inner
+                .peer_outboxes
+                .entry(dst_peer_node.to_string())
+                .or_default();
 
-        for (i, chunk) in chunks.into_iter().enumerate() {
-            outbox.frames.push_back(QueuedInternalFrame::ProxyData {
-                stream_id: stream_id.to_string(),
-                direction: ProxyDirection::TargetToClient,
-                seq: start_seq + (i as u64),
-                eof: eof && (i + 1 == count),
-                payload: chunk,
-            });
+            for (i, chunk) in chunks.into_iter().enumerate() {
+                outbox.frames.push_back(QueuedInternalFrame::ProxyData {
+                    stream_id: stream_id.to_string(),
+                    direction: ProxyDirection::TargetToClient,
+                    seq: start_seq + (i as u64),
+                    eof: eof && (i + 1 == count),
+                    payload: chunk,
+                });
+            }
         }
+        self.trigger_outbound_business_frame();
         start_seq + (count as u64)
     }
 
@@ -1567,17 +1739,20 @@ impl RouterCore {
         stream_id: &str,
         error: Option<String>,
     ) {
-        let mut inner = self.inner.lock().await;
-        inner
-            .peer_outboxes
-            .entry(dst_peer_node.to_string())
-            .or_default()
-            .frames
-            .push_back(QueuedInternalFrame::ProxyClose(ProxyCloseFrame {
-                stream_id: stream_id.to_string(),
-                direction: ProxyDirection::TargetToClient,
-                error,
-            }));
+        {
+            let mut inner = self.inner.lock().await;
+            inner
+                .peer_outboxes
+                .entry(dst_peer_node.to_string())
+                .or_default()
+                .frames
+                .push_back(QueuedInternalFrame::ProxyClose(ProxyCloseFrame {
+                    stream_id: stream_id.to_string(),
+                    direction: ProxyDirection::TargetToClient,
+                    error,
+                }));
+        }
+        self.trigger_outbound_business_frame();
     }
 
     /// Returns `(MailBundle, tracked_streams, is_retransmit, retry_attempt)`.
@@ -1589,7 +1764,16 @@ impl RouterCore {
         {
             let mut inner = self.inner.lock().await;
 
-            let ack_timeout = Duration::from_secs(cfg.mail.ack_timeout_secs);
+            let effective_ack_secs = if cfg.mail.driver == "imap" {
+                cfg.mail.ack_timeout_secs.max(
+                    cfg.mail
+                        .poll_interval_secs
+                        .saturating_add(cfg.mail.effective_active_poll_interval_secs()),
+                )
+            } else {
+                cfg.mail.ack_timeout_secs
+            };
+            let ack_timeout = Duration::from_secs(effective_ack_secs);
             let max_retries = cfg.mail.max_retries;
             let mut expired_bundle_ids = Vec::new();
 

@@ -392,6 +392,15 @@ pub struct MailConfig {
     pub mock_dir_path: String,
     #[serde(default = "default_poll_interval_secs")]
     pub poll_interval_secs: u64,
+    /// Fast polling interval (seconds) used automatically during active traffic windows (default: 30s)
+    #[serde(default = "default_active_poll_interval_secs")]
+    pub active_poll_interval_secs: u64,
+    /// Duration (seconds) to remain in fast polling mode after last proxy traffic (default: 180s)
+    #[serde(default = "default_active_window_secs")]
+    pub active_window_secs: u64,
+    /// Immediately flush newly queued outbound requests to Drafts without waiting for the next poll tick
+    #[serde(default = "default_true")]
+    pub immediate_outbound_flush: bool,
     #[serde(default = "default_poll_jitter_secs")]
     pub poll_jitter_secs: u64,
     pub psk_hex: String,
@@ -540,7 +549,13 @@ fn default_mock_dir_path() -> String {
     "./.mock_drafts".to_string()
 }
 fn default_poll_interval_secs() -> u64 {
-    60
+    180
+}
+fn default_active_poll_interval_secs() -> u64 {
+    30
+}
+fn default_active_window_secs() -> u64 {
+    180
 }
 fn default_poll_jitter_secs() -> u64 {
     5
@@ -552,7 +567,7 @@ fn default_max_fragment_bytes() -> usize {
     DEFAULT_MAX_FRAGMENT_BYTES
 }
 fn default_ack_timeout_secs() -> u64 {
-    180
+    360
 }
 fn default_max_retries() -> u32 {
     3
@@ -580,6 +595,12 @@ impl MailConfig {
     pub fn effective_max_fragment_bytes(&self) -> usize {
         let safe_budget = self.max_attachment_bytes.saturating_sub(16 * 1024);
         self.max_fragment_bytes.min(safe_budget).max(1024)
+    }
+
+    pub fn effective_active_poll_interval_secs(&self) -> u64 {
+        self.active_poll_interval_secs
+            .min(self.poll_interval_secs)
+            .max(1)
     }
 }
 
@@ -620,12 +641,15 @@ impl RuntimeConfig {
                 drafts_folder: "Drafts".to_string(),
                 accept_invalid_certs: false,
                 mock_dir_path: "./.mock_drafts".to_string(),
-                poll_interval_secs: 60,
+                poll_interval_secs: 180,
+                active_poll_interval_secs: 30,
+                active_window_secs: 180,
+                immediate_outbound_flush: true,
                 poll_jitter_secs: 5,
                 psk_hex: hex::encode(psk_bytes),
                 max_attachment_bytes: DEFAULT_MAX_ATTACHMENT_BYTES,
                 max_fragment_bytes: DEFAULT_MAX_FRAGMENT_BYTES,
-                ack_timeout_secs: 180,
+                ack_timeout_secs: 360,
                 max_retries: 3,
                 draft_ttl_secs: 86_400,
                 reassembly_timeout_secs: 600,
@@ -710,6 +734,12 @@ impl RuntimeConfig {
         self.mail.drafts_folder = self.mail.drafts_folder.trim().to_string();
         self.mail.mock_dir_path = self.mail.mock_dir_path.trim().to_string();
         self.mail.psk_hex = self.mail.psk_hex.trim().to_ascii_lowercase();
+        if self.mail.active_poll_interval_secs == 0 {
+            self.mail.active_poll_interval_secs = 30;
+        }
+        if self.mail.active_window_secs == 0 {
+            self.mail.active_window_secs = 180;
+        }
 
         for r in &mut self.routes {
             r.codename = r.codename.trim().to_string();
@@ -779,6 +809,9 @@ impl RuntimeConfig {
 
         if self.mail.poll_interval_secs == 0 {
             bail!("mail.poll_interval_secs 必须 >= 1 秒");
+        }
+        if self.mail.active_poll_interval_secs == 0 {
+            bail!("mail.active_poll_interval_secs 必须 >= 1 秒");
         }
         if self.mail.max_fragment_bytes == 0 || self.mail.max_attachment_bytes < 20 * 1024 {
             bail!("mail.max_attachment_bytes 必须 >= 20480 且 max_fragment_bytes > 0");

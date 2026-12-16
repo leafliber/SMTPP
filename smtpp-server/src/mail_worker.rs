@@ -4,7 +4,7 @@ use crate::router::RouterCore;
 use crate::storage::DraftStorage;
 use rand::Rng;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Notify};
 use tracing::{debug, error, info, warn};
 
@@ -38,57 +38,177 @@ impl MailSyncWorker {
 
     pub async fn run(self, mut shutdown_rx: watch::Receiver<bool>, sync_on_start: bool) {
         let cfg = self.router.config_arc();
-        let base_interval = cfg.mail.poll_interval_secs;
+        let idle_interval = cfg.mail.poll_interval_secs;
+        let active_interval = cfg.mail.effective_active_poll_interval_secs();
+        let active_window = cfg.mail.active_window_secs;
+        let immediate_flush = cfg.mail.immediate_outbound_flush;
         let max_jitter = cfg.mail.poll_jitter_secs;
         let driver = cfg.mail.driver.clone();
+        let outbound_notify = self.router.outbound_notify();
+
+        let debounce_ms: u64 = if driver == "imap" { 250 } else { 40 };
+        let min_cooldown_ms: u64 = if driver == "imap" {
+            2000.min(active_interval.saturating_mul(500).max(250))
+        } else {
+            80
+        };
 
         info!(
             node_id = %cfg.node.node_id,
             driver = %driver,
-            poll_interval_secs = base_interval,
+            idle_poll_secs = idle_interval,
+            active_poll_secs = active_interval,
+            active_window_secs = active_window,
+            immediate_outbound_flush = immediate_flush,
             poll_jitter_secs = max_jitter,
             max_attachment_mb = cfg.mail.max_attachment_bytes / (1024 * 1024),
-            "Mail synchronization worker started (IMBP/2.0 MIME Attachment + SQLite Cursor mode)"
+            "Mail synchronization worker started (IMBP/2.0 Adaptive Fast-Poll + Immediate Outbound mode)"
         );
 
         let (mut uid_validity, mut last_seen_uid) = self.router.db().load_sync_cursor();
         let mut cycle_count: u64 = 0;
+        let mut last_mail_op_at: Option<Instant> = None;
 
         if sync_on_start {
             self.execute_sync_cycle(&mut uid_validity, &mut last_seen_uid, true)
                 .await;
+            last_mail_op_at = Some(Instant::now());
             cycle_count += 1;
         }
 
+        enum WakeReason {
+            Timer,
+            Manual,
+            OutboundReady,
+            Shutdown,
+        }
+
         loop {
-            let jitter = compute_jitter(max_jitter);
-            let wait_secs = base_interval + jitter;
+            if *shutdown_rx.borrow() {
+                info!("Mail synchronization worker shutting down");
+                break;
+            }
+
+            // If new outbound business frames arrived while the previous operation was running,
+            // coalesce briefly and flush them immediately before going to sleep.
+            if immediate_flush && self.router.has_queued_outbound_frames().await {
+                let mut wait_ms = debounce_ms;
+                if let Some(prev) = last_mail_op_at {
+                    let elapsed_ms = prev.elapsed().as_millis() as u64;
+                    if elapsed_ms < min_cooldown_ms {
+                        wait_ms = wait_ms.max(min_cooldown_ms - elapsed_ms);
+                    }
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            info!("Mail synchronization worker shutting down");
+                            break;
+                        }
+                    }
+                }
+                if self.router.has_queued_outbound_frames().await {
+                    self.execute_outbound_flush_only(uid_validity, last_seen_uid)
+                        .await;
+                    last_mail_op_at = Some(Instant::now());
+                }
+            }
+
+            let (is_active, _) = self.router.adaptive_poll_status().await;
+            let base_interval = if is_active {
+                active_interval
+            } else {
+                idle_interval
+            };
+            let jitter_cap = if is_active {
+                max_jitter.min(2)
+            } else {
+                max_jitter
+            };
+            let wait_secs = base_interval + compute_jitter(jitter_cap);
             let next_at_ms = now_ms().saturating_add(wait_secs.saturating_mul(1000));
             self.router.db().set_next_sync_at(&driver, next_at_ms);
-            debug!(wait_secs, "Waiting for next Drafts sync cycle");
+            debug!(
+                wait_secs,
+                adaptive_fast_mode = is_active,
+                "Waiting for next Drafts sync cycle"
+            );
 
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
-                _ = self.manual_sync.notified() => {
-                    info!("Manual Drafts sync triggered from Web Admin Console");
-                }
-                _ = shutdown_rx.changed() => {
+            let reason = tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => WakeReason::Timer,
+                _ = self.manual_sync.notified() => WakeReason::Manual,
+                _ = outbound_notify.notified(), if immediate_flush => WakeReason::OutboundReady,
+                _ = shutdown_rx.changed() => WakeReason::Shutdown,
+            };
+
+            match reason {
+                WakeReason::Shutdown => {
                     if *shutdown_rx.borrow() {
                         info!("Mail synchronization worker shutting down");
                         break;
                     }
                 }
+                WakeReason::OutboundReady => {
+                    let mut wait_ms = debounce_ms;
+                    if let Some(prev) = last_mail_op_at {
+                        let elapsed_ms = prev.elapsed().as_millis() as u64;
+                        if elapsed_ms < min_cooldown_ms {
+                            wait_ms = wait_ms.max(min_cooldown_ms - elapsed_ms);
+                        }
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                info!("Mail synchronization worker shutting down");
+                                break;
+                            }
+                        }
+                    }
+                    if self.router.has_queued_outbound_frames().await {
+                        info!("Immediate outbound flush triggered for newly queued proxy request");
+                        self.execute_outbound_flush_only(uid_validity, last_seen_uid)
+                            .await;
+                        last_mail_op_at = Some(Instant::now());
+                    }
+                }
+                WakeReason::Manual => {
+                    info!("Manual Drafts sync triggered from Web Admin Console");
+                    let run_gc_scan = cycle_count % 15 == 0;
+                    self.execute_sync_cycle(&mut uid_validity, &mut last_seen_uid, run_gc_scan)
+                        .await;
+                    last_mail_op_at = Some(Instant::now());
+                    cycle_count += 1;
+                }
+                WakeReason::Timer => {
+                    let run_gc_scan = cycle_count % 15 == 0;
+                    self.execute_sync_cycle(&mut uid_validity, &mut last_seen_uid, run_gc_scan)
+                        .await;
+                    last_mail_op_at = Some(Instant::now());
+                    cycle_count += 1;
+                }
             }
-
-            if *shutdown_rx.borrow() {
-                break;
-            }
-
-            let run_gc_scan = cycle_count % 15 == 0;
-            self.execute_sync_cycle(&mut uid_validity, &mut last_seen_uid, run_gc_scan)
-                .await;
-            cycle_count += 1;
         }
+    }
+
+    async fn execute_outbound_flush_only(&self, uid_validity: u32, last_seen_uid: u32) {
+        let driver = self.router.config_arc().mail.driver.clone();
+        let started_ms = now_ms();
+        self.router.db().record_sync_cycle_start(&driver, started_ms);
+
+        let (appended, flush_err) = self.flush_outbound_bundles().await;
+        self.router.db().record_sync_cycle_end(
+            &driver,
+            uid_validity,
+            last_seen_uid,
+            started_ms,
+            0,
+            0,
+            appended,
+            0,
+            flush_err.as_deref(),
+        );
     }
 
     async fn execute_sync_cycle(
